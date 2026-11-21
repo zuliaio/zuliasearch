@@ -179,10 +179,25 @@ public class QueryParserEdgeCaseTest {
 		Assertions.assertEquals("title:cancer title:lung", parser.parse("cancer lung").toString());
 	}
 
+	@Test
+	public void multiTermOnRemovedTokenTest() throws Exception {
+		ZuliaFlexibleQueryParser parser = parser();
+
+		// the standard analyzer drops stopwords, so a wildcard, fuzzy or regexp term that is a stopword must still parse
+		Assertions.assertEquals("title:the*", parser.parse("title:The*").toString());
+		Assertions.assertEquals("title:in*ion", parser.parse("title:in*ion").toString());
+		Assertions.assertEquals("title:the~1", parser.parse("title:the~1").toString());
+		Assertions.assertEquals("title:/the/", parser.parse("title:/the/").toString());
+
+		// a shingle filter turns one token into none, and other filters still apply
+		Assertions.assertEquals("shingles:lung*", parser.parse("shingles:Lung*").toString());
+	}
+
 	private static ZuliaFlexibleQueryParser parser() {
 		ZuliaIndex.IndexSettings.Builder builder = ZuliaIndex.IndexSettings.newBuilder();
 		builder.addFieldConfig(stringField("title"));
 		builder.addFieldConfig(stringField("abstract"));
+		builder.addFieldConfig(stringField("shingles", DefaultAnalyzers.TWO_TWO_SHINGLE));
 		builder.addFieldConfig(numericField("count", ZuliaIndex.FieldConfig.FieldType.NUMERIC_INT));
 		builder.addFieldConfig(numericField("longField", ZuliaIndex.FieldConfig.FieldType.NUMERIC_LONG));
 		builder.addFieldConfig(numericField("floatField", ZuliaIndex.FieldConfig.FieldType.NUMERIC_FLOAT));
@@ -192,8 +207,12 @@ public class QueryParserEdgeCaseTest {
 	}
 
 	private static ZuliaIndex.FieldConfig stringField(String name) {
+		return stringField(name, DefaultAnalyzers.STANDARD);
+	}
+
+	private static ZuliaIndex.FieldConfig stringField(String name, String analyzerName) {
 		return ZuliaIndex.FieldConfig.newBuilder()
-				.addIndexAs(ZuliaIndex.IndexAs.newBuilder().setAnalyzerName(DefaultAnalyzers.STANDARD).setIndexFieldName(name).build())
+				.addIndexAs(ZuliaIndex.IndexAs.newBuilder().setAnalyzerName(analyzerName).setIndexFieldName(name).build())
 				.setFieldType(ZuliaIndex.FieldConfig.FieldType.STRING).setStoredFieldName(name).build();
 	}
 
