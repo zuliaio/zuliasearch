@@ -60,7 +60,7 @@ import org.apache.lucene.facet.FacetsConfig;
 import org.apache.lucene.facet.taxonomy.FacetLabel;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.queries.function.FunctionScoreQuery;
-import org.apache.lucene.queryparser.classic.ParseException;
+import org.apache.lucene.queryparser.flexible.core.QueryNodeException;
 import org.apache.lucene.search.BooleanClause;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.BoostQuery;
@@ -129,6 +129,8 @@ public class ZuliaIndex {
 	private static final long REPLICATION_WATCHDOG_INTERVAL_MS = 30_000;
 	// Best-effort wait for each maintenance thread to stop during unload before proceeding.
 	private static final long MAINTENANCE_SHUTDOWN_JOIN_MS = 5_000;
+	// the parser repeats the whole query in its error, and a long generated query would not fit in the gRPC error trailer
+	private static final int MAX_QUERY_LENGTH_IN_ERROR = 500;
 	private final ZuliaPerFieldAnalyzer zuliaPerFieldAnalyzer;
 	private final IndexService indexService;
 	private volatile IndexShardMapping indexShardMapping;
@@ -957,9 +959,16 @@ public class ZuliaIndex {
 
 			return query;
 		}
-		catch (ParseException e) {
-			throw new IllegalArgumentException("Invalid Query: " + zuliaQuery.getQ());
+		catch (QueryNodeException e) {
+			throw new IllegalArgumentException(e.getMessage().replace(zuliaQuery.getQ(), abbreviateQuery(zuliaQuery.getQ())), e);
 		}
+	}
+
+	private static String abbreviateQuery(String queryText) {
+		if (queryText.length() <= MAX_QUERY_LENGTH_IN_ERROR) {
+			return queryText;
+		}
+		return queryText.substring(0, MAX_QUERY_LENGTH_IN_ERROR) + "... (" + queryText.length() + " characters)";
 	}
 
 	private Query parseWithQueryParser(String queryText, int minimumShouldMatchNumber, ZuliaQuery.Query.Operator defaultOperator,
