@@ -486,7 +486,8 @@ public class ShardReader implements AutoCloseable {
 			DocumentScoredDocLeafHandler cursorHandler = new DocumentScoredDocLeafHandler(indexName, shardNumber, ZuliaQuery.FetchType.NONE, List.of(),
 					List.of(), sortMetas, List.of(), List.of());
 			ZuliaQuery.ScoredResult[] cursor = cursorHandler.handle(indexReader, new ScoreDoc[] { results[numResults] }, ZuliaQuery.ScoredResult[]::new);
-			shardQueryReponseBuilder.setNext(cursor[0]);
+			// the cursor follows the page, so it takes the next position for the combiner's tie break
+			shardQueryReponseBuilder.setNext(cursor[0].toBuilder().setResultIndex(numResults));
 		}
 
 		shardQueryReponseBuilder.setIndexName(indexName);

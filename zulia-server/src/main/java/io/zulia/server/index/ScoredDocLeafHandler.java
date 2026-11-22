@@ -49,7 +49,7 @@ public abstract class ScoredDocLeafHandler<T> {
 					endOfCurrentLeaf = currentLeaf.docBase + currentLeaf.reader().maxDoc();
 					handleNewLeaf(currentLeaf);
 				}
-				results[indexedScoreDoc.index] = handleDocument(currentLeaf, docId, currentLeaf.docBase, indexedScoreDoc.scoreDoc);
+				results[indexedScoreDoc.index] = handleDocument(currentLeaf, docId, currentLeaf.docBase, indexedScoreDoc.scoreDoc, indexedScoreDoc.index);
 			}
 
 			return results;
@@ -59,6 +59,7 @@ public abstract class ScoredDocLeafHandler<T> {
 
 	protected abstract void handleNewLeaf(LeafReaderContext currentLeaf) throws IOException;
 
-	protected abstract T handleDocument(LeafReaderContext currentLeaf, int docId, int docBase, ScoreDoc scoreDoc) throws IOException;
+	/** resultIndex is the hit's position in this shard's results, which the combiner uses to break ties across shards */
+	protected abstract T handleDocument(LeafReaderContext currentLeaf, int docId, int docBase, ScoreDoc scoreDoc, int resultIndex) throws IOException;
 
 }

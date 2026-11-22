@@ -88,13 +88,15 @@ public class DocumentScoredDocLeafHandler extends ScoredDocLeafHandler<ZuliaQuer
 	}
 
 	@Override
-	protected ZuliaQuery.ScoredResult handleDocument(LeafReaderContext currentLeaf, int docId, int docBase, ScoreDoc scoreDoc) throws IOException {
+	protected ZuliaQuery.ScoredResult handleDocument(LeafReaderContext currentLeaf, int docId, int docBase, ScoreDoc scoreDoc, int resultIndex)
+			throws IOException {
 
 		ZuliaQuery.ScoredResult.Builder srBuilder = ZuliaQuery.ScoredResult.newBuilder();
 		srBuilder.setScore(scoreDoc.score);
 		srBuilder.setLuceneShardId(docId);
 		srBuilder.setIndexName(indexName);
 		srBuilder.setShard(shardNumber);
+		srBuilder.setResultIndex(resultIndex);
 
 		int localDocId = docId - docBase;
 		ZuliaBase.IdInfo idInfo;
