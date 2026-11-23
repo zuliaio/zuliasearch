@@ -1,6 +1,7 @@
 package io.zulia.client.pool;
 
 import io.zulia.message.ZuliaIndex.IndexAlias;
+import io.zulia.util.IndexAliasUtil;
 import io.zulia.util.ShardUtil;
 
 import java.util.ArrayList;
@@ -20,18 +21,18 @@ public class IndexRouting {
 
 	private final Random random = new Random();
 
-	private final Map<String, String> aliasToIndex;
+	private final Map<String, IndexAlias> aliases;
 	private final Map<String, Map<Integer, Node>> indexMapping;
 	private final Map<String, Integer> shardCountMapping;
 
 	public IndexRouting(List<IndexShardMapping> indexShardMappings, List<IndexAlias> indexAliases) {
 
-		aliasToIndex = new HashMap<>();
+		aliases = new HashMap<>();
 		indexMapping = new HashMap<>();
 		shardCountMapping = new HashMap<>();
 
 		for (IndexAlias indexAlias : indexAliases) {
-			aliasToIndex.put(indexAlias.getAliasName(), indexAlias.getIndexName());
+			aliases.put(indexAlias.getAliasName(), indexAlias);
 		}
 
 		for (IndexShardMapping ism : indexShardMappings) {
@@ -45,9 +46,16 @@ public class IndexRouting {
 		}
 	}
 
+	/** Store, delete and fetch go to one index: the alias's write index, or its only index */
 	public Node getNode(String indexName, String uniqueId) {
 
-		indexName = handleAlias(indexName);
+		IndexAlias alias = aliases.get(indexName);
+		if (alias != null) {
+			indexName = singleIndex(alias);
+			if (indexName == null) {
+				return null;
+			}
+		}
 
 		Integer numberOfShards = shardCountMapping.get(indexName);
 		if (numberOfShards == null) {
@@ -69,38 +77,21 @@ public class IndexRouting {
 	}
 
 	public Node getRandomNode(String indexName) {
-		indexName = handleAlias(indexName);
-
-		Integer numberOfShards = shardCountMapping.get(indexName);
-		if (numberOfShards == null) {
-			return null;
-		}
-
-		Map<Integer, Node> shardMapping = indexMapping.get(indexName);
-
-		if (shardMapping.isEmpty()) {
-			return null;
-		}
-
-		int shardNumber = random.nextInt(numberOfShards);
-		return shardMapping.get(shardNumber);
+		return getRandomNode(List.of(indexName));
 	}
 
-	public Node getRandomNode(Collection<String> indexNames) {
+	public Node getRandomNode(Collection<String> names) {
 
 		Set<Node> allNodes = new HashSet<>();
 
-		for (String indexName : indexNames) {
-			indexName = handleAlias(indexName);
-
-			Integer numberOfShards = shardCountMapping.get(indexName);
-			if (numberOfShards == null) {
-				return null;
+		for (String name : names) {
+			for (String indexName : resolve(name)) {
+				Map<Integer, Node> shardMapping = indexMapping.get(indexName);
+				if (shardMapping == null) {
+					return null;
+				}
+				allNodes.addAll(shardMapping.values());
 			}
-
-			Map<Integer, Node> shardMapping = indexMapping.get(indexName);
-			allNodes.addAll(shardMapping.values());
-
 		}
 
 		if (allNodes.isEmpty()) {
@@ -113,11 +104,17 @@ public class IndexRouting {
 		return allNodesList.get(nodeIndex);
 	}
 
-	private String handleAlias(String indexName) {
-		if (aliasToIndex.containsKey(indexName)) {
-			indexName = aliasToIndex.get(indexName);
+	private List<String> resolve(String name) {
+		IndexAlias alias = aliases.get(name);
+		return alias != null ? IndexAliasUtil.getIndexNames(alias) : List.of(name);
+	}
+
+	private static String singleIndex(IndexAlias alias) {
+		if (!alias.getWriteIndex().isEmpty()) {
+			return alias.getWriteIndex();
 		}
-		return indexName;
+		List<String> names = IndexAliasUtil.getIndexNames(alias);
+		return names.size() == 1 ? names.getFirst() : null;
 	}
 
 }
