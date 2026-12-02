@@ -16,7 +16,9 @@
  */
 package io.zulia.server.search.queryparser.node;
 
+import io.zulia.message.ZuliaQuery.Query.TermHandling;
 import io.zulia.server.search.queryparser.SetQueryHelper;
+import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.queryparser.flexible.core.parser.EscapeQuerySyntax;
 import org.apache.lucene.queryparser.flexible.standard.parser.EscapeQuerySyntaxImpl;
 import org.apache.lucene.search.Query;
@@ -27,21 +29,33 @@ import java.util.Objects;
 
 public class ZuliaTermsInSetQueryNode extends ZuliaFieldableQueryNode {
 	private final List<CharSequence> terms;
+	private final TermHandling termHandling;
+	private Analyzer analyzer;
 
-	public ZuliaTermsInSetQueryNode(CharSequence field, List<CharSequence> terms) {
+	public ZuliaTermsInSetQueryNode(CharSequence field, List<CharSequence> terms, TermHandling termHandling) {
 		setField(field);
 		this.terms = Objects.requireNonNull(terms);
+		this.termHandling = Objects.requireNonNull(termHandling);
 	}
 
 	public Query getQuery() {
 		Objects.requireNonNull(getField(), "Field must not be null for term set queries.");
 		Objects.requireNonNull(getIndexFieldInfo(), "Field <" + getField() + "> must be indexed for term set queries");
-		return SetQueryHelper.getTermInSetQuery(terms.stream().map(Object::toString).toList(), getField().toString(), getIndexFieldInfo());
+		return SetQueryHelper.getTermInSetQuery(terms.stream().map(Object::toString).toList(), getField().toString(), getIndexFieldInfo(), termHandling,
+				analyzer);
+	}
+
+	public void setAnalyzer(Analyzer analyzer) {
+		this.analyzer = analyzer;
 	}
 
 	@Override
 	public String toQueryString(EscapeQuerySyntax escapeSyntaxParser) {
-		return String.format(Locale.ROOT, "%s:termQuery(%s)", getField(), terms);
+		String function = switch (termHandling) {
+			case NORMALIZED -> "normalizedTermQuery";
+			case VERBATIM, UNRECOGNIZED -> "termQuery";
+		};
+		return String.format(Locale.ROOT, "%s:%s(%s)", getField(), function, terms);
 	}
 
 	@Override
@@ -51,7 +65,7 @@ public class ZuliaTermsInSetQueryNode extends ZuliaFieldableQueryNode {
 
 	@Override
 	public ZuliaTermsInSetQueryNode cloneTree() {
-		return new ZuliaTermsInSetQueryNode(getField(), terms);
+		return new ZuliaTermsInSetQueryNode(getField(), terms, termHandling);
 	}
 
 }

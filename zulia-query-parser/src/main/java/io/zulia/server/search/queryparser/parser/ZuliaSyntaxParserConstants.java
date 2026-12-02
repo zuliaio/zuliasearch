@@ -73,61 +73,65 @@ public interface ZuliaSyntaxParserConstants {
   /** RegularExpression Id. */
   int TERM_SET = 32;
   /** RegularExpression Id. */
-  int GEO = 33;
+  int NORMALIZED_TERM_SET = 33;
   /** RegularExpression Id. */
-  int GEO_BBOX = 34;
+  int GEO = 34;
   /** RegularExpression Id. */
-  int ATLEAST = 35;
+  int GEO_BBOX = 35;
   /** RegularExpression Id. */
-  int AFTER = 36;
+  int ATLEAST = 36;
   /** RegularExpression Id. */
-  int BEFORE = 37;
+  int AFTER = 37;
   /** RegularExpression Id. */
-  int CONTAINED_BY = 38;
+  int BEFORE = 38;
   /** RegularExpression Id. */
-  int CONTAINING = 39;
+  int CONTAINED_BY = 39;
   /** RegularExpression Id. */
-  int EXTEND = 40;
+  int CONTAINING = 40;
   /** RegularExpression Id. */
-  int FN_OR = 41;
+  int EXTEND = 41;
   /** RegularExpression Id. */
-  int FUZZYTERM = 42;
+  int FN_OR = 42;
   /** RegularExpression Id. */
-  int MAXGAPS = 43;
+  int FUZZYTERM = 43;
   /** RegularExpression Id. */
-  int MAXWIDTH = 44;
+  int MAXGAPS = 44;
   /** RegularExpression Id. */
-  int NON_OVERLAPPING = 45;
+  int MAXWIDTH = 45;
   /** RegularExpression Id. */
-  int NOT_CONTAINED_BY = 46;
+  int NON_OVERLAPPING = 46;
   /** RegularExpression Id. */
-  int NOT_CONTAINING = 47;
+  int NOT_CONTAINED_BY = 47;
   /** RegularExpression Id. */
-  int NOT_WITHIN = 48;
+  int NOT_CONTAINING = 48;
   /** RegularExpression Id. */
-  int ORDERED = 49;
+  int NOT_WITHIN = 49;
   /** RegularExpression Id. */
-  int OVERLAPPING = 50;
+  int ORDERED = 50;
   /** RegularExpression Id. */
-  int PHRASE = 51;
+  int OVERLAPPING = 51;
   /** RegularExpression Id. */
-  int UNORDERED = 52;
+  int PHRASE = 52;
   /** RegularExpression Id. */
-  int UNORDERED_NO_OVERLAPS = 53;
+  int UNORDERED = 53;
   /** RegularExpression Id. */
-  int WILDCARD = 54;
+  int UNORDERED_NO_OVERLAPS = 54;
   /** RegularExpression Id. */
-  int WITHIN = 55;
+  int WILDCARD = 55;
   /** RegularExpression Id. */
-  int RANGE_TO = 56;
+  int WITHIN = 56;
   /** RegularExpression Id. */
-  int RANGEIN_END = 57;
+  int RANGE_TO = 57;
   /** RegularExpression Id. */
-  int RANGEEX_END = 58;
+  int RANGEIN_END = 58;
   /** RegularExpression Id. */
-  int RANGE_QUOTED = 59;
+  int RANGEEX_END = 59;
   /** RegularExpression Id. */
-  int RANGE_GOOP = 60;
+  int RANGE_QUOTED = 60;
+  /**
+   * RegularExpression Id.
+   */
+  int RANGE_GOOP = 61;
 
   /** Lexical state. */
   int Zulia = 0;
@@ -172,7 +176,7 @@ public interface ZuliaSyntaxParserConstants {
     "\"{\"",
     "\"(\"",
     "<NUMERIC_SET>",
-    "<TERM_SET>",
+    "<TERM_SET>", "<NORMALIZED_TERM_SET>",
     "\"geo\"",
     "\"geoBbox\"",
     "<ATLEAST>",

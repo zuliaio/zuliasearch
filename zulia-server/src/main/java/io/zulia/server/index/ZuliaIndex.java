@@ -556,7 +556,7 @@ public class ZuliaIndex {
 			throw new RuntimeException("Field " + field + " is not indexed");
 		}
 
-		return SetQueryHelper.getTermInSetQuery(query.getTermList(), field, indexFieldInfo);
+		return SetQueryHelper.getTermInSetQuery(query.getTermList(), field, indexFieldInfo, query.getTermHandling(), zuliaPerFieldAnalyzer);
 	}
 
 	public Query handleNumericSetQuery(ZuliaQuery.Query query) {

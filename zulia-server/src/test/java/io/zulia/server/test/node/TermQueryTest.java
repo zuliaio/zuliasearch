@@ -50,6 +50,9 @@ public class TermQueryTest {
 				FieldConfigBuilder.createString("id").indexAs(DefaultAnalyzers.KEYWORD, "id").sortAs(ZuliaIndex.SortAs.StringHandling.LOWERCASE_FOLDING, "id"));
 		indexConfig.addFieldConfig(FieldConfigBuilder.createString("field1").indexAs(DefaultAnalyzers.STANDARD));
 		indexConfig.addFieldConfig(FieldConfigBuilder.createString("field2").indexAs(DefaultAnalyzers.LC_KEYWORD));
+		// the lowercase sort lets a lowercase keyword term set also check doc values
+		indexConfig.addFieldConfig(
+				FieldConfigBuilder.createString("field3").indexAs(DefaultAnalyzers.LC_KEYWORD).sortAs(ZuliaIndex.SortAs.StringHandling.LOWERCASE));
 
 		indexConfig.setIndexName(TERM_QUERY_TEST);
 		indexConfig.setNumberOfShards(1);
@@ -84,6 +87,7 @@ public class TermQueryTest {
 		mongoDocument.put("id", uniqueId);
 		mongoDocument.put("field1", field1);
 		mongoDocument.put("field2", field2);
+		mongoDocument.put("field3", field2);
 
 		Store s = new Store(uniqueId, TERM_QUERY_TEST);
 
@@ -252,15 +256,120 @@ public class TermQueryTest {
 
 	@Test
 	@Order(5)
+	public void normalizedTest() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
+
+		// field2 uses the lowercase keyword analyzer. "DEF" and "def" are both indexed as "def", ids 1 and 7.
+		// a term set is verbatim unless asked otherwise, so the uppercase term matches nothing
+		Search search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("field2").addTerms("DEF"));
+		SearchResult searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(0, searchResult.getTotalHits());
+
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("field2").addTerms("DEF").normalized());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(2 * REPEATS, searchResult.getTotalHits());
+
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("field2").addTerms("DEF").normalized().verbatim());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(0, searchResult.getTotalHits());
+
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("field2").addTerms("DEF").normalized().exclude());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals((UNIQUE_DOCS - 2) * REPEATS, searchResult.getTotalHits());
+
+		// field2 "aaa" is id 2
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new FilterQuery("field2:zl:ntq(DEF Aaa)"));
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(3 * REPEATS, searchResult.getTotalHits());
+
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new FilterQuery("field2:zl:tq(DEF Aaa)"));
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(0, searchResult.getTotalHits());
+
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new FilterQuery(Terms.withField("field2").of("DEF", "Aaa").normalized().asString()));
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(3 * REPEATS, searchResult.getTotalHits());
+
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new FilterQuery(Terms.withField("field2").of("DEF", "Aaa").normalized().exclude().asString()));
+		search.addQuery(new MatchAllQuery());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals((UNIQUE_DOCS - 3) * REPEATS, searchResult.getTotalHits());
+
+		// field3 holds the same values with a lowercase sort, so the term set can also be checked against doc values
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("field3").addTerms("DEF").normalized());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(2 * REPEATS, searchResult.getTotalHits());
+
+		// one id leads the search, which is the case where the doc values side does the check
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("id").addTerm("1-i"));
+		search.addQuery(new TermQuery("field3").addTerms("DEF").normalized());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(1, searchResult.getTotalHits());
+
+		// id 2 holds "aaa", so the same term set finds nothing
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("id").addTerm("2-i"));
+		search.addQuery(new TermQuery("field3").addTerms("DEF").normalized());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(0, searchResult.getTotalHits());
+
+		// the id field uses the keyword analyzer, which has no filters, so normalized terms keep their case
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("id").addTerms("1-I").normalized());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(0, searchResult.getTotalHits());
+
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("id").addTerms("1-i").normalized());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(1, searchResult.getTotalHits());
+
+		// field1 uses the standard analyzer. "abc" is ids 1, 3 and 4.
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("field1").addTerms("ABC").normalized());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(3 * REPEATS, searchResult.getTotalHits());
+
+		// a value is one term and is never split into words, so "rrr abc" does not find id 3 the way a phrase would
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new FilterQuery("field1:zl:ntq(\"RRR ABC\")"));
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(0, searchResult.getTotalHits());
+
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new FilterQuery(Terms.defaultFields().of("DEF", "Aaa").normalized().asString()).addQueryField("field2"));
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(3 * REPEATS, searchResult.getTotalHits());
+
+		// each field normalizes with its own analyzer, the same five ids as the lowercase terms in searchTest
+		search = new Search(TERM_QUERY_TEST);
+		search.addQuery(new TermQuery("field1", "field2").addTerms("ABC", "Def").normalized());
+		searchResult = zuliaWorkPool.search(search);
+		Assertions.assertEquals(5 * REPEATS, searchResult.getTotalHits());
+	}
+
+	@Test
+	@Order(6)
 	public void restart() throws Exception {
 		nodeExtension.restartNodes();
 	}
 
 	@Test
-	@Order(6)
+	@Order(7)
 	public void confirm() throws Exception {
 		searchTest();
 		excludeTest();
+		normalizedTest();
 	}
 
 }

@@ -1,8 +1,10 @@
 package io.zulia.server.search.queryparser;
 
 import io.zulia.message.ZuliaIndex;
+import io.zulia.message.ZuliaQuery.Query.TermHandling;
 import io.zulia.server.config.IndexFieldInfo;
 import io.zulia.server.field.FieldTypeUtil;
+import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.document.DoublePoint;
 import org.apache.lucene.document.FloatPoint;
 import org.apache.lucene.document.IntPoint;
@@ -17,6 +19,7 @@ import org.apache.lucene.util.NumericUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 public class SetQueryHelper {
@@ -87,13 +90,15 @@ public class SetQueryHelper {
 		throw new IllegalArgumentException("No field type of " + fieldType + " is not supported for numeric set queries");
 	}
 
-	public static Query getTermInSetQuery(List<String> terms, String field, IndexFieldInfo indexFieldInfo) {
-		List<BytesRef> termBytesRef = new ArrayList<>();
-		for (String term : terms) {
-			termBytesRef.add(new BytesRef(term));
-		}
-
+	public static Query getTermInSetQuery(List<String> terms, String field, IndexFieldInfo indexFieldInfo, TermHandling termHandling, Analyzer analyzer) {
 		if (FieldTypeUtil.isStringFieldType(indexFieldInfo.getFieldType())) {
+			List<BytesRef> termBytesRef = switch (termHandling) {
+				case VERBATIM -> terms.stream().map(BytesRef::new).toList();
+				case NORMALIZED -> normalizedTerms(terms, field, analyzer);
+				case UNRECOGNIZED -> throw new IllegalArgumentException(
+						"Term handling for field <" + field + "> is not one this server knows.  Expected VERBATIM or NORMALIZED.");
+			};
+
 			String sortField = indexFieldInfo.getInternalSortFieldName();
 
 			if (sortField != null) {
@@ -106,5 +111,27 @@ public class SetQueryHelper {
 		}
 		throw new IllegalArgumentException(
 				"Field type of " + indexFieldInfo.getFieldType() + " is not supported for term queries.  Only STRING is supported.");
+	}
+
+	/**
+	 * Runs each term through the single term filters of the field's analyzer. A term the analyzer removes is left out,
+	 * because the index cannot hold it either.
+	 */
+	private static List<BytesRef> normalizedTerms(List<String> terms, String field, Analyzer analyzer) {
+		Objects.requireNonNull(analyzer, "An analyzer is required to normalize terms for field <" + field + ">");
+		List<BytesRef> termBytesRef = new ArrayList<>(terms.size());
+		for (String term : terms) {
+			try {
+				termBytesRef.add(analyzer.normalize(field, term));
+			}
+			catch (IllegalStateException e) {
+				// Lucene reports a term that does not normalize to exactly one token this way, with no cause. Zulia's single term
+				// filters give one token or none, so this is the removed term. A cause means the analyzer itself failed.
+				if (e.getCause() != null) {
+					throw e;
+				}
+			}
+		}
+		return termBytesRef;
 	}
 }
