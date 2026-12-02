@@ -3,8 +3,10 @@ package io.zulia.server.search.queryparser.processors;
 import io.zulia.server.config.IndexFieldInfo;
 import io.zulia.server.config.ServerIndexConfig;
 import io.zulia.server.search.queryparser.node.ZuliaFieldableQueryNode;
+import io.zulia.server.search.queryparser.node.ZuliaTermsInSetQueryNode;
 import org.apache.lucene.queryparser.flexible.core.nodes.QueryNode;
 import org.apache.lucene.queryparser.flexible.core.processors.QueryNodeProcessorImpl;
+import org.apache.lucene.queryparser.flexible.standard.config.StandardQueryConfigHandler.ConfigurationKeys;
 
 import java.util.List;
 
@@ -26,6 +28,9 @@ public class ZuliaFieldableQueryNodeProcessor extends QueryNodeProcessorImpl {
 			IndexFieldInfo indexFieldInfo = indexConfig.getIndexFieldInfo(field);
 			if (indexFieldInfo != null) {
 				zuliaFieldableQueryNode.setIndexFieldInfo(indexFieldInfo);
+			}
+			if (node instanceof ZuliaTermsInSetQueryNode termsInSetQueryNode) {
+				termsInSetQueryNode.setAnalyzer(getQueryConfigHandler().get(ConfigurationKeys.ANALYZER));
 			}
 		}
 		return node;

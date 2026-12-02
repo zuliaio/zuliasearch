@@ -82,6 +82,7 @@ import org.apache.lucene.queryparser.charstream.FastCharStream;
 import org.apache.lucene.queryparser.flexible.standard.nodes.TermRangeQueryNode;
 import io.zulia.server.search.queryparser.node.ZuliaGeoDistanceQueryNode;
 import io.zulia.server.search.queryparser.node.ZuliaGeoBboxQueryNode;
+import io.zulia.message.ZuliaQuery.Query.TermHandling;
 import io.zulia.server.search.queryparser.node.ZuliaNumericSetQueryNode;
 import io.zulia.server.search.queryparser.node.ZuliaTermsInSetQueryNode;
 import io.zulia.server.search.queryparser.node.ZuliaFieldableQueryNode;
@@ -183,6 +184,7 @@ PARSER_END(ZuliaSyntaxParser)
 <Zulia> TOKEN : {
       <NUMERIC_SET:       ("ns" | "numericSet") >
     | <TERM_SET:         ("tq" | "termQuery") >
+    | <NORMALIZED_TERM_SET: ("ntq" | "normalizedTermQuery") >
     | <GEO:              ("geo") >
     | <GEO_BBOX:         ("geoBbox") >
 }
@@ -412,12 +414,14 @@ private ZuliaNumericSetQueryNode NumericsSetQuery(CharSequence field) : {
 private ZuliaTermsInSetQueryNode TermsInSetQuery(CharSequence field) : {
   CharSequence value;
   ArrayList<CharSequence> values = new ArrayList<CharSequence>();
+  TermHandling termHandling;
 }
 {
-  <ZL_PREFIX> <TERM_SET>
+  <ZL_PREFIX>
+  ( <TERM_SET> { termHandling = TermHandling.VERBATIM; } | <NORMALIZED_TERM_SET> { termHandling = TermHandling.NORMALIZED; } )
   <LPAREN> (value = TermText() { values.add(value); })+  <RPAREN>
   {
-  return new ZuliaTermsInSetQueryNode(field, values);
+  return new ZuliaTermsInSetQueryNode(field, values, termHandling);
   }
 }
 

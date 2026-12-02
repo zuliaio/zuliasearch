@@ -1,5 +1,6 @@
 package io.zulia.client.command.factory;
 
+import io.zulia.message.ZuliaQuery.Query.TermHandling;
 import io.zulia.util.QueryHelper;
 
 import java.util.Arrays;
@@ -13,6 +14,8 @@ public class Terms {
 	private Collection<String> terms;
 
 	private boolean exclude;
+
+	private TermHandling termHandling = TermHandling.VERBATIM;
 
 	private Function<String, String> termHandler = QueryHelper.VALUE_QUOTER;
 
@@ -56,6 +59,23 @@ public class Terms {
 		return this;
 	}
 
+	/**
+	 * Matches each term byte for byte against the indexed terms. This is the default.
+	 */
+	public Terms verbatim() {
+		this.termHandling = TermHandling.VERBATIM;
+		return this;
+	}
+
+	/**
+	 * Runs each term through the single term filters of the field's analyzer (lowercase, folding, stemming) before matching.
+	 * A term is never split into tokens.
+	 */
+	public Terms normalized() {
+		this.termHandling = TermHandling.NORMALIZED;
+		return this;
+	}
+
 	public Terms termHandler(Function<String, String> termHandler) {
 		this.termHandler = termHandler;
 		return this;
@@ -84,7 +104,10 @@ public class Terms {
 			QueryHelper.COMMA_JOINER.appendTo(sb, fields);
 			sb.append(":");
 		}
-		sb.append("zl:tq");
+		sb.append(switch (termHandling) {
+			case NORMALIZED -> "zl:ntq";
+			case VERBATIM, UNRECOGNIZED -> "zl:tq";
+		});
 		sb.append("(");
 
 		List<String> valuesHandled = terms.stream().map(termHandler).toList();

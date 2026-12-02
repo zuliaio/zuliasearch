@@ -48,6 +48,23 @@ public class TermQuery implements QueryBuilder {
 		return this;
 	}
 
+	/**
+	 * Matches each term byte for byte against the indexed terms. This is the default.
+	 */
+	public TermQuery verbatim() {
+		builder.setTermHandling(ZuliaQuery.Query.TermHandling.VERBATIM);
+		return this;
+	}
+
+	/**
+	 * Runs each term through the single term filters of the field's analyzer (lowercase, folding, stemming) before matching.
+	 * A term is never split into tokens.
+	 */
+	public TermQuery normalized() {
+		builder.setTermHandling(ZuliaQuery.Query.TermHandling.NORMALIZED);
+		return this;
+	}
+
 	public TermQuery clearTerms() {
 		builder.clearTerm();
 		return this;

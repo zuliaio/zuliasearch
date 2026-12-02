@@ -2,14 +2,18 @@ package io.zulia.queryparser.test;
 
 import io.zulia.DefaultAnalyzers;
 import io.zulia.message.ZuliaIndex;
+import io.zulia.server.analysis.ZuliaFieldAnalyzer;
 import io.zulia.server.analysis.ZuliaPerFieldAnalyzer;
 import io.zulia.server.config.ServerIndexConfig;
+import io.zulia.server.field.FieldTypeUtil;
 import io.zulia.server.search.queryparser.ZuliaFlexibleQueryParser;
 import io.zulia.server.search.queryparser.parser.EscapeQuerySyntaxImpl;
 import io.zulia.server.search.queryparser.parser.ParseException;
 import org.apache.lucene.queryparser.flexible.core.QueryNodeParseException;
 import org.apache.lucene.queryparser.flexible.core.parser.EscapeQuerySyntax;
+import org.apache.lucene.search.IndexOrDocValuesQuery;
 import org.apache.lucene.search.MatchNoDocsQuery;
+import org.apache.lucene.search.MultiTermQuery;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.TermInSetQuery;
 import org.apache.lucene.util.BytesRef;
@@ -155,6 +159,69 @@ public class QueryParserEdgeCaseTest {
 	}
 
 	@Test
+	public void normalizedTermSetTest() throws Exception {
+		ZuliaFlexibleQueryParser parser = parser();
+
+		// zl:ntq lowercases for a lowercase keyword field, and zl:tq still sends the term as written
+		Query lowercased = new TermInSetQuery("code", List.of(new BytesRef("10.1000/jrnl.2011-0102-a"), new BytesRef("10.1000/jrnl.2011-0345-b")));
+		Assertions.assertEquals(lowercased, parser.parse("code:zl:ntq(\"10.1000/JRNL.2011-0102-A\" \"10.1000/Jrnl.2011-0345-B\")"));
+		Assertions.assertEquals(lowercased, parser.parse("code:zl:normalizedTermQuery(\"10.1000/JRNL.2011-0102-A\" \"10.1000/Jrnl.2011-0345-B\")"));
+		Assertions.assertEquals(new TermInSetQuery("code", List.of(new BytesRef("10.1000/JRNL.2011-0102-A"))),
+				parser.parse("code:zl:tq(\"10.1000/JRNL.2011-0102-A\")"));
+
+		// a value is never split into tokens
+		Assertions.assertEquals(new TermInSetQuery("code", List.of(new BytesRef("lung cancer"))), parser.parse("code:zl:ntq(\"Lung Cancer\")"));
+
+		// a keyword field has no filters, so the term keeps its case
+		Assertions.assertEquals(new TermInSetQuery("codeExact", List.of(new BytesRef("Lung Cancer"))), parser.parse("codeExact:zl:ntq(\"Lung Cancer\")"));
+
+		// stemming applies, and a stopword stays because the stopword filter is not a single term filter
+		Assertions.assertEquals(new TermInSetQuery("stemmed", List.of(new BytesRef("cancer"), new BytesRef("the"))),
+				parser.parse("stemmed:zl:ntq(Cancers The)"));
+
+		// a term the analyzer removes is left out instead of failing the query
+		Assertions.assertEquals(new TermInSetQuery("concat", List.of(new BytesRef("ab"))), parser.parse("concat:zl:ntq(\"-\" \"A-B\")"));
+		Assertions.assertEquals(new TermInSetQuery("concat", List.<BytesRef>of()), parser.parse("concat:zl:ntq(\"-\")"));
+
+		// each field normalizes with its own analyzer, given on the term set or as default fields
+		Assertions.assertEquals("code:(abc) codeExact:(ABC)", parser.parse("code,codeExact:zl:ntq(ABC)").toString());
+		parser.setDefaultFields(List.of("code", "codeExact"));
+		Assertions.assertEquals("code:(abc) codeExact:(ABC)", parser.parse("zl:ntq(ABC)").toString());
+
+		// a lowercase keyword field with a lowercase sort also checks doc values, and both sides get the normalized term
+		List<BytesRef> sortedTerms = List.of(new BytesRef("abc"));
+		String sortField = FieldTypeUtil.getSortField("codeSorted", ZuliaIndex.FieldConfig.FieldType.STRING);
+		Assertions.assertEquals(new IndexOrDocValuesQuery(new TermInSetQuery("codeSorted", sortedTerms),
+				new TermInSetQuery(MultiTermQuery.DOC_VALUES_REWRITE, sortField, sortedTerms)), parser.parse("codeSorted:zl:ntq(ABC)"));
+
+		IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class, () -> parser.parse("count:zl:ntq(1)"));
+		Assertions.assertEquals("Field type of NUMERIC_INT is not supported for term queries.  Only STRING is supported.", e.getMessage());
+	}
+
+	@Test
+	public void normalizeGivesAtMostOneTokenTest() {
+		// a normalized term set leaves out a term that normalize rejects, which is only right while no filter splits a term in two
+		List<String> terms = List.of("Lung Cancer", "A-B c", "it's", "The", "colour", "Müller-Straße", "-", "");
+		for (ZuliaIndex.AnalyzerSettings.Filter filter : ZuliaIndex.AnalyzerSettings.Filter.values()) {
+			if (filter == ZuliaIndex.AnalyzerSettings.Filter.UNRECOGNIZED) {
+				continue;
+			}
+			ZuliaIndex.AnalyzerSettings settings = ZuliaIndex.AnalyzerSettings.newBuilder().setName(filter.name())
+					.setTokenizer(ZuliaIndex.AnalyzerSettings.Tokenizer.KEYWORD).addFilter(filter).build();
+			try (ZuliaFieldAnalyzer analyzer = new ZuliaFieldAnalyzer(settings)) {
+				for (String term : terms) {
+					try {
+						analyzer.normalize("field", term);
+					}
+					catch (IllegalStateException e) {
+						Assertions.assertTrue(e.getMessage().contains("but got 0 for"), filter + " on <" + term + ">: " + e.getMessage());
+					}
+				}
+			}
+		}
+	}
+
+	@Test
 	public void missingDefaultFieldsTest() {
 		ZuliaFlexibleQueryParser parser = parser();
 
@@ -198,6 +265,13 @@ public class QueryParserEdgeCaseTest {
 		builder.addFieldConfig(stringField("title"));
 		builder.addFieldConfig(stringField("abstract"));
 		builder.addFieldConfig(stringField("shingles", DefaultAnalyzers.TWO_TWO_SHINGLE));
+		builder.addFieldConfig(stringField("code", DefaultAnalyzers.LC_KEYWORD));
+		builder.addFieldConfig(stringField("codeExact", DefaultAnalyzers.KEYWORD));
+		builder.addFieldConfig(stringField("stemmed", DefaultAnalyzers.KSTEMMED));
+		builder.addFieldConfig(stringField("concat", DefaultAnalyzers.LC_CONCAT_ALL));
+		builder.addFieldConfig(stringField("codeSorted", DefaultAnalyzers.LC_KEYWORD).toBuilder()
+				.addSortAs(ZuliaIndex.SortAs.newBuilder().setSortFieldName("codeSorted").setStringHandling(ZuliaIndex.SortAs.StringHandling.LOWERCASE))
+				.build());
 		builder.addFieldConfig(numericField("count", ZuliaIndex.FieldConfig.FieldType.NUMERIC_INT));
 		builder.addFieldConfig(numericField("longField", ZuliaIndex.FieldConfig.FieldType.NUMERIC_LONG));
 		builder.addFieldConfig(numericField("floatField", ZuliaIndex.FieldConfig.FieldType.NUMERIC_FLOAT));

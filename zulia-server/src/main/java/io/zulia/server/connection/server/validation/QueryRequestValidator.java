@@ -10,9 +10,8 @@ import io.zulia.message.ZuliaQuery.HighlightRequest;
 import io.zulia.message.ZuliaServiceOuterClass.QueryRequest;
 import io.zulia.server.search.distinct.DistinctCountCollectorManager;
 
-import java.util.LinkedHashMap;
 import java.util.HashSet;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -50,6 +49,11 @@ public class QueryRequestValidator implements DefaultValidator<QueryRequest> {
 		for (ZuliaQuery.Query.Builder queryBuilder : queryRequestBuilder.getQueryBuilderList()) {
 			if (queryBuilder.getBoost() < 0f) {
 				throw new IllegalArgumentException("Query boost must be >= 0, got " + queryBuilder.getBoost());
+			}
+			if (queryBuilder.getTermHandling() == ZuliaQuery.Query.TermHandling.UNRECOGNIZED) {
+				throw new IllegalArgumentException(
+						"Term handling value " + queryBuilder.getTermHandlingValue() + " on the query for fields " + queryBuilder.getQfList()
+								+ " is not one this server knows.  Expected 0 (VERBATIM) or 1 (NORMALIZED).");
 			}
 			if (queryBuilder.getQueryType() == ZuliaQuery.Query.QueryType.MORE_LIKE_THIS) {
 				ZuliaQuery.MoreLikeThisParams mltParams = queryBuilder.getMoreLikeThisParams();

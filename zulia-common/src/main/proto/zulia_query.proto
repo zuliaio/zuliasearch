@@ -55,6 +55,11 @@ message Query {
         AND = 1;
     }
 
+    enum TermHandling {
+        VERBATIM = 0;   // each term is matched byte for byte against the indexed terms
+        NORMALIZED = 1; // each term passes through the single term filters of the field's analyzer (lowercase, folding, stemming) and stays one term
+    }
+
     QueryType queryType = 1;
     string q = 2;
     Operator defaultOp = 3; // default OR
@@ -79,6 +84,8 @@ message Query {
     // Oversampling for quantized vector fields: fetch ceil(vectorTopN * vectorOversample) candidates, rescore with
     // full-precision vectors, keep vectorTopN. 0 = encoding default (BBQ rescores, INT8/FLOAT32 do not), 1.0 = off, capped server-side at 32x
     float vectorOversample = 18;
+
+    TermHandling termHandling = 19; // TERMS and TERMS_NOT only, default VERBATIM
 }
 
 message NumericSet {
