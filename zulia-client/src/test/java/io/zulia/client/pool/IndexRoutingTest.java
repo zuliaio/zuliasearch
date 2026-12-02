@@ -124,6 +124,84 @@ class IndexRoutingTest {
 		assertTrue(node.equals(nodeA) || node.equals(nodeB));
 	}
 
+	/** Aliases shaped the way CreateIndexAlias builds them, with indexNames and no legacy indexName */
+	private IndexRouting currentAliasRouting(Node nodeC) {
+		var testIndex = IndexShardMapping.newBuilder()
+				.setIndexName("testIndex")
+				.setNumberOfShards(2)
+				.addShardMapping(ShardMapping.newBuilder().setShardNumber(0).setPrimaryNode(nodeA))
+				.addShardMapping(ShardMapping.newBuilder().setShardNumber(1).setPrimaryNode(nodeB))
+				.build();
+		var otherIndex = IndexShardMapping.newBuilder()
+				.setIndexName("otherIndex")
+				.setNumberOfShards(1)
+				.addShardMapping(ShardMapping.newBuilder().setShardNumber(0).setPrimaryNode(nodeC))
+				.build();
+
+		var single = IndexAlias.newBuilder().setAliasName("single").addIndexNames("testIndex").build();
+		var withWrite = IndexAlias.newBuilder().setAliasName("withWrite").addAllIndexNames(List.of("testIndex", "otherIndex")).setWriteIndex("otherIndex")
+				.build();
+		var noWrite = IndexAlias.newBuilder().setAliasName("noWrite").addAllIndexNames(List.of("testIndex", "otherIndex")).build();
+		var missing = IndexAlias.newBuilder().setAliasName("missing").addAllIndexNames(List.of("testIndex", "unknownIndex")).build();
+
+		return new IndexRouting(List.of(testIndex, otherIndex), List.of(single, withWrite, noWrite, missing));
+	}
+
+	private static Set<String> randomNodesHit(IndexRouting routing, String name) {
+		Set<String> nodesHit = new HashSet<>();
+		for (int i = 0; i < 200; i++) {
+			var node = routing.getRandomNode(name);
+			assertNotNull(node, name);
+			nodesHit.add(node.getServerAddress());
+		}
+		return nodesHit;
+	}
+
+	@Test
+	void aliasWithIndexNamesRoutes() {
+		var nodeC = Node.newBuilder().setServerAddress("hostC").setServicePort(32191).setRestPort(32192).build();
+		var current = currentAliasRouting(nodeC);
+
+		for (int i = 0; i < 50; i++) {
+			assertEquals(current.getNode("testIndex", "doc-" + i), current.getNode("single", "doc-" + i));
+		}
+		assertEquals(Set.of("hostA", "hostB"), randomNodesHit(current, "single"));
+	}
+
+	@Test
+	void multiIndexAliasWritesGoToWriteIndex() {
+		var nodeC = Node.newBuilder().setServerAddress("hostC").setServicePort(32191).setRestPort(32192).build();
+		var current = currentAliasRouting(nodeC);
+
+		for (int i = 0; i < 50; i++) {
+			assertEquals(nodeC, current.getNode("withWrite", "doc-" + i));
+		}
+		assertEquals(Set.of("hostA", "hostB", "hostC"), randomNodesHit(current, "withWrite"));
+	}
+
+	@Test
+	void multiIndexAliasWithoutWriteIndex() {
+		var nodeC = Node.newBuilder().setServerAddress("hostC").setServicePort(32191).setRestPort(32192).build();
+		var current = currentAliasRouting(nodeC);
+
+		// the server rejects single document requests here, so the pool picks any node
+		assertNull(current.getNode("noWrite", "doc1"));
+		assertEquals(Set.of("hostA", "hostB", "hostC"), randomNodesHit(current, "noWrite"));
+	}
+
+	@Test
+	void aliasesExpandInMultiIndexRequests() {
+		var nodeC = Node.newBuilder().setServerAddress("hostC").setServicePort(32191).setRestPort(32192).build();
+		var current = currentAliasRouting(nodeC);
+
+		Set<String> nodesHit = new HashSet<>();
+		for (int i = 0; i < 200; i++) {
+			nodesHit.add(current.getRandomNode(List.of("single", "otherIndex")).getServerAddress());
+		}
+		assertEquals(Set.of("hostA", "hostB", "hostC"), nodesHit);
+		assertNull(current.getRandomNode("missing"), "an alias over an unknown index gives up like an unknown index");
+	}
+
 	@Test
 	void singleShardAlwaysRoutesToSameNode() {
 		var singleShard = IndexShardMapping.newBuilder()

@@ -18,6 +18,10 @@ public class ZuliaPostSortingComparator implements Comparator<ScoredResult> {
 	private final static Comparator<ScoredResult> scoreCompare = new ScoreCompare();
 	private final static Comparator<ScoredResult> reverseScoreCompare = new ReverseScoreCompare();
 
+	// ties take turns across shards by position, then fall back to the order Lucene uses inside a shard
+	private final static Comparator<ScoredResult> tieBreak = Comparator.comparingInt(ScoredResult::getResultIndex)
+			.thenComparing(ScoredResult::getIndexName).thenComparingInt(ScoredResult::getShard).thenComparingInt(ScoredResult::getLuceneShardId);
+
 	private final List<FieldSort> fieldSortList;
 	private final Map<String, FieldConfig.FieldType> sortTypeMap;
 
@@ -30,7 +34,8 @@ public class ZuliaPostSortingComparator implements Comparator<ScoredResult> {
 	public int compare(ScoredResult o1, ScoredResult o2) {
 
 		if (fieldSortList == null || fieldSortList.isEmpty()) {
-			return scoreCompare.compare(o1, o2);
+			int compare = scoreCompare.compare(o1, o2);
+			return compare != 0 ? compare : tieBreak.compare(o1, o2);
 		}
 
 		int compare = 0;
@@ -139,7 +144,7 @@ public class ZuliaPostSortingComparator implements Comparator<ScoredResult> {
 
 		}
 
-		return compare;
+		return tieBreak.compare(o1, o2);
 	}
 
 	;

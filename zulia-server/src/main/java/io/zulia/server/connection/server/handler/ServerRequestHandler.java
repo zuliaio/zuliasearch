@@ -10,6 +10,9 @@ import io.zulia.server.index.ZuliaIndexManager;
 
 public abstract class ServerRequestHandler<S, Q> {
 
+	// gRPC clients reject trailers over 8 KiB by default, which turns the error into a transport failure with no message
+	private static final int MAX_ERROR_LENGTH = 4096;
+
 	private final ZuliaIndexManager indexManager;
 
 	public ServerRequestHandler(ZuliaIndexManager indexManager) {
@@ -24,12 +27,8 @@ public abstract class ServerRequestHandler<S, Q> {
 		}
 		catch (Throwable e) {
 			Metadata metadata = new Metadata();
-			if (e.getMessage() != null) {
-				metadata.put(MetaKeys.ERROR_KEY, e.getMessage());
-			}
-			else {
-				metadata.put(MetaKeys.ERROR_KEY, e.getClass().getSimpleName());
-			}
+			String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+			metadata.put(MetaKeys.ERROR_KEY, truncate(message));
 			Status status = Status.UNKNOWN;
 			if (e instanceof IllegalArgumentException) {
 				status = Status.INVALID_ARGUMENT;
@@ -41,6 +40,13 @@ public abstract class ServerRequestHandler<S, Q> {
 			responseObserver.onError(new StatusException(status, metadata));
 			onError(e);
 		}
+	}
+
+	private static String truncate(String message) {
+		if (message.length() <= MAX_ERROR_LENGTH) {
+			return message;
+		}
+		return message.substring(0, MAX_ERROR_LENGTH) + "... (truncated from " + message.length() + " characters)";
 	}
 
 	protected abstract S handleCall(ZuliaIndexManager indexManager, Q request) throws Exception;

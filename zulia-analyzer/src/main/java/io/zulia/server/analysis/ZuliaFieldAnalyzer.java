@@ -65,19 +65,28 @@ public class ZuliaFieldAnalyzer extends Analyzer {
 			throw new RuntimeException("Unknown tokenizer type " + tokenizer);
 		}
 
-		return new TokenStreamComponents(src, getFilteredStream(src));
+		return new TokenStreamComponents(src, getFilteredStream(src, analyzerSettings.getFilterList()));
 	}
 
+	/** Normalizes wildcard, fuzzy and regexp terms, which Lucene requires to stay exactly one token. */
 	@Override
 	protected TokenStream normalize(String fieldName, TokenStream in) {
-		return getFilteredStream(in);
+		List<AnalyzerSettings.Filter> filterList = analyzerSettings.getFilterList().stream().filter(filter -> !changesTokenCount(filter)).toList();
+		return getFilteredStream(in, filterList);
 	}
 
-	private TokenStream getFilteredStream(TokenStream src) {
+	/** A single token through these filters comes out as zero tokens or many. */
+	private static boolean changesTokenCount(AnalyzerSettings.Filter filter) {
+		return switch (filter) {
+			case STOPWORDS, TWO_TWO_SHINGLE, THREE_THREE_SHINGLE, FOUR_FOUR_SHINGLE, FIVE_FIVE_SHINGLE, MINHASH -> true;
+			default -> false;
+		};
+	}
+
+	private TokenStream getFilteredStream(TokenStream src, List<AnalyzerSettings.Filter> filterList) {
 		TokenStream tok = src;
 		TokenStream lastTok = src;
 
-		List<AnalyzerSettings.Filter> filterList = analyzerSettings.getFilterList();
 		for (AnalyzerSettings.Filter filter : filterList) {
 			if (AnalyzerSettings.Filter.LOWERCASE.equals(filter)) {
 				tok = new LowerCaseFilter(lastTok);
