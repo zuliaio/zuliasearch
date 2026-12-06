@@ -32,11 +32,12 @@ import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
+import java.nio.channels.Channels;
+import java.nio.channels.Pipe;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.zip.ZipEntry;
@@ -114,12 +115,14 @@ public class AssociatedController {
 	public StreamedFile getAssociatedBundleForId(final String uniqueId, String indexName) throws Exception {
 		ZuliaIndexManager indexManager = zuliaNode.getIndexManager();
 
-		PipedOutputStream output = new PipedOutputStream();
-		PipedInputStream input = new PipedInputStream(output);
+		// the file names are read here, on the request, so an unknown index is an error response and not an empty download
+		List<String> fileNames = indexManager.getAssociatedFilenames(indexName, uniqueId);
 
+		// an operating system pipe, since a java.io pipe fails a write once the thread that last read from it has ended
+		Pipe pipe = Pipe.open();
 		Thread.startVirtualThread(() -> {
-			try (output; ZipOutputStream zipOutputStream = new ZipOutputStream(output)) {
-				List<String> fileNames = indexManager.getAssociatedFilenames(indexName, uniqueId);
+			try (OutputStream sink = Channels.newOutputStream(pipe.sink())) {
+				ZipOutputStream zipOutputStream = new ZipOutputStream(new BufferedOutputStream(sink));
 				for (String fileName : fileNames) {
 					String fileDir = fileName + File.separator;
 					zipOutputStream.putNextEntry(new ZipEntry(fileDir));
@@ -134,15 +137,16 @@ public class AssociatedController {
 						zipOutputStream.putNextEntry(new ZipEntry(fileDir + fileName + "_metadata.json"));
 						zipOutputStream.write(metadataDocument.toJson().getBytes(StandardCharsets.UTF_8));
 					}
-
 				}
+				// closed only when every file made it, so a bundle that failed part way has no directory and does not open as a ZIP
+				zipOutputStream.close();
 			}
 			catch (Exception e) {
-				throw new RuntimeException(e);
+				LOG.warn("Bundle of document <{}> in index <{}> ended early", uniqueId, indexName, e);
 			}
 		});
 
-		return new StreamedFile(input, MediaType.APPLICATION_OCTET_STREAM_TYPE);
+		return new StreamedFile(Channels.newInputStream(pipe.source()), MediaType.APPLICATION_OCTET_STREAM_TYPE);
 	}
 
 	@Get("/{indexName}/all")
