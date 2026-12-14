@@ -694,13 +694,14 @@ public class QueryController {
 								}
 
 								if (o instanceof String str) {
-									responseBuilder.append(CSVUtil.quoteForCSV(str));
+									// the list is already inside one pair of quotes, so only double the inner quotes
+									responseBuilder.append(str.replace("\"", "\"\""));
 								}
 								else if (o instanceof Document doc) {
 									responseBuilder.append(doc.toJson().replace("\"", "\"\""));
 								}
 								else {
-									responseBuilder.append(o.toString());
+									responseBuilder.append(o.toString().replace("\"", "\"\""));
 								}
 							}
 							responseBuilder.append("\"");
