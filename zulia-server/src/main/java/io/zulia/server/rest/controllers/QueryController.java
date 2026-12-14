@@ -155,6 +155,9 @@ public class QueryController {
 		String fileName = "ZuliaDownload_" + Joiner.on("-").join(indexName) + "_" + now.format(formatter) + ".csv";
 		if (fields != null && !fields.isEmpty()) {
 			if (batch) {
+				if (!fetch) {
+					throw new IllegalArgumentException("Batch CSV export needs fetched documents but fetch=false was given.  Expecting fetch=true or no fetch parameter");
+				}
 				return getBatchStream(fields, batchSize, qrBuilder, indexManager, fileName);
 			}
 			else {
