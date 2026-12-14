@@ -660,7 +660,10 @@ public class QueryController {
 		qr.getResultsList().stream().filter(ScoredResult::hasResultDocument).forEach(sr -> {
 			Document document = ResultHelper.getDocumentFromResultDocument(sr.getResultDocument());
 			try {
-				appendDocument(fields, responseBuilder, null, document);
+				// a row is added only once it is complete so a failed row leaves nothing behind
+				StringBuilder rowBuilder = new StringBuilder();
+				appendDocument(fields, rowBuilder, null, document);
+				responseBuilder.append(rowBuilder);
 			}
 			catch (Exception e) {
 				LOG.error(e.getMessage(), e);
