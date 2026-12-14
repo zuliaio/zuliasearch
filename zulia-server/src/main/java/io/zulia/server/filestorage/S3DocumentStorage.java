@@ -67,12 +67,12 @@ public class S3DocumentStorage implements DocumentStorage {
 	private volatile boolean inited = false;
 
 	public S3DocumentStorage(MongoClient mongoClient, String indexName, String dbName, boolean sharded, S3Config s3Config) {
-		if (null == s3Config)
-			throw new IllegalArgumentException("Must provide the s3 config section");
-		if (null == s3Config.getS3BucketName())
-			throw new IllegalArgumentException("Must provide the S3 bucket that is going to be used to store content");
-		if (null == s3Config.getRegion())
-			throw new IllegalArgumentException("Must provide the region the s3 bucket lives in.");
+		this(mongoClient, indexName, dbName, sharded, s3Config, buildClient(validated(s3Config)));
+	}
+
+	/** Takes the S3 client, so a test can stand in for S3 */
+	public S3DocumentStorage(MongoClient mongoClient, String indexName, String dbName, boolean sharded, S3Config s3Config, S3Client s3) {
+		validated(s3Config);
 		this.bucket = s3Config.getS3BucketName();
 		this.region = s3Config.getRegion();
 		this.propWait = s3Config.isPropWait();
@@ -80,7 +80,20 @@ public class S3DocumentStorage implements DocumentStorage {
 		this.indexName = indexName;
 		this.dbName = dbName;
 		this.sharded = sharded;
+		this.s3 = s3;
+	}
 
+	private static S3Config validated(S3Config s3Config) {
+		if (null == s3Config)
+			throw new IllegalArgumentException("Must provide the s3 config section");
+		if (null == s3Config.getS3BucketName())
+			throw new IllegalArgumentException("Must provide the S3 bucket that is going to be used to store content");
+		if (null == s3Config.getRegion())
+			throw new IllegalArgumentException("Must provide the region the s3 bucket lives in.");
+		return s3Config;
+	}
+
+	private static S3Client buildClient(S3Config s3Config) {
 		ProfileCredentialsProvider profileCredProvider = (s3Config.getProfile() != null) ?
 				ProfileCredentialsProvider.create((s3Config.getProfile())) :
 				ProfileCredentialsProvider.create();
@@ -89,7 +102,7 @@ public class S3DocumentStorage implements DocumentStorage {
 				.credentialsProviders(SystemPropertyCredentialsProvider.create(), EnvironmentVariableCredentialsProvider.create(), profileCredProvider,
 						ContainerCredentialsProvider.create(), InstanceProfileCredentialsProvider.create()).build();
 
-		this.s3 = S3Client.builder().region(Region.of(this.region)).credentialsProvider(credentialsProvider).build();
+		return S3Client.builder().region(Region.of(s3Config.getRegion())).credentialsProvider(credentialsProvider).build();
 	}
 
 	// createIndex materializes the collection and its database, so this runs only on the write paths.
@@ -159,13 +172,14 @@ public class S3DocumentStorage implements DocumentStorage {
 	@Override
 	public AssociatedDocument getAssociatedDocument(String uniqueId, String filename, FetchType fetchType) throws Exception {
 		String uid = String.join("-", uniqueId, filename);
-
+		Document found = client.getDatabase(dbName).getCollection(COLLECTION).find(Filters.eq("metadata." + FILE_UNIQUE_ID_KEY, uid)).first();
+		if (found == null) {
+			return null;
+		}
 		return switch (fetchType) {
 			case NONE, UNRECOGNIZED -> null;
-			case META ->
-					buildMetadataDocument(client.getDatabase(dbName).getCollection(COLLECTION).find(Filters.eq("metadata." + FILE_UNIQUE_ID_KEY, uid)).first());
-			case FULL, ALL ->
-					buildFullDocument(client.getDatabase(dbName).getCollection(COLLECTION).find(Filters.eq("metadata." + FILE_UNIQUE_ID_KEY, uid)).first());
+			case META -> buildMetadataDocument(found);
+			case FULL, ALL -> buildFullDocument(found);
 		};
 	}
 
@@ -245,7 +259,7 @@ public class S3DocumentStorage implements DocumentStorage {
 		Document doc = found.first();
 		if (null != doc) {
 			client.getDatabase(dbName).getCollection(COLLECTION).deleteOne(Filters.eq("_id", doc.getObjectId("_id")));
-			if (!doc.getBoolean("metadata." + FILE_EXTERNAL, false)) {
+			if (!isExternal(doc)) {
 				Document s3Info = doc.get("s3", Document.class);
 				DeleteObjectRequest dor = DeleteObjectRequest.builder().bucket(s3Info.getString("bucket")).key(s3Info.getString("key")).build();
 				s3.deleteObject(dor);
@@ -259,7 +273,7 @@ public class S3DocumentStorage implements DocumentStorage {
 		FindIterable<Document> found = collection.find(Filters.eq("metadata." + DOCUMENT_UNIQUE_ID_KEY, uniqueId));
 		for (Document doc : found) {
 			collection.deleteOne(Filters.eq("_id", doc.getObjectId("_id")));
-			if (!doc.getBoolean("metadata." + FILE_EXTERNAL, false)) {
+			if (!isExternal(doc)) {
 				Document s3Info = doc.get("s3", Document.class);
 				DeleteObjectRequest dor = DeleteObjectRequest.builder().bucket(s3Info.getString("bucket")).key(s3Info.getString("key")).build();
 				s3.deleteObject(dor);
@@ -330,6 +344,13 @@ public class S3DocumentStorage implements DocumentStorage {
 			deleteKeys(keyBatch);
 			keyBatch.clear();
 		}
+	}
+
+	// The flag sits inside the nested metadata document. Document.get does not walk a dotted path, so it has to be
+	// read there. An external file belongs to whoever registered it and is never deleted by Zulia.
+	private static boolean isExternal(Document doc) {
+		Document metadata = doc.get("metadata", Document.class);
+		return metadata != null && metadata.getBoolean(FILE_EXTERNAL, false);
 	}
 
 	private void deleteKeys(List<String> keyBatch) {
