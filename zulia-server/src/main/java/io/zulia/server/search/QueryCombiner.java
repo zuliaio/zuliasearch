@@ -47,7 +47,7 @@ public class QueryCombiner {
 	private final List<InternalQueryResponse> responses;
 	private final Map<String, Map<Integer, ShardQueryResponse>> indexToShardQueryResponseMap;
 	private final List<ShardQueryResponse> shardResponses;
-	private final int amount;
+	private final int pageLimit;
 	private final int start;
 	private final LastResult lastResult;
 	private final List<AnalysisRequest> analysisRequestList;
@@ -71,7 +71,6 @@ public class QueryCombiner {
 		this.indexes = indexes;
 
 		this.responses = responses;
-		this.amount = request.getAmount() + request.getStart();
 		this.indexToShardQueryResponseMap = new HashMap<>();
 		this.shardResponses = new ArrayList<>();
 		this.lastResult = request.getLastResult();
@@ -84,6 +83,10 @@ public class QueryCombiner {
 		this.isShort = false;
 
 		this.vectorTopN = getMinVectorTopN(request);
+
+		// a vector query can never return more than its top N, so the page is full at whichever limit is lower
+		int amount = request.getAmount() + request.getStart();
+		this.pageLimit = vectorTopN > 0 ? Math.min(amount, vectorTopN) : amount;
 
 	}
 
@@ -183,10 +186,7 @@ public class QueryCombiner {
 		builder.setShardsPinned(shardsPinned);
 		builder.setShardsQueried(shardResponses.size());
 
-		int resultsSize = Math.min(amount, (int) returnedHits);
-		if (vectorTopN > 0) {
-			resultsSize = Math.min(resultsSize, vectorTopN);
-		}
+		int resultsSize = Math.min(pageLimit, (int) returnedHits);
 
 		Map<CountRequest, FacetCombiner> facetCombinerMap = new LinkedHashMap<>();
 		Map<StatRequest, StatCombiner> statCombinerMap = new LinkedHashMap<>();
@@ -272,6 +272,9 @@ public class QueryCombiner {
 		List<ScoredResult> results;
 		if (shardResponses.size() > 1) {
 			results = mergeResults((int) returnedHits, resultsSize, lastIndexResultMap);
+			if (!isShort && isPageMissingHeldBackHits(resultsSize)) {
+				isShort = true;
+			}
 		}
 		else {
 			ShardQueryResponse shardQueryResponse = shardResponses.get(0);
@@ -402,6 +405,24 @@ public class QueryCombiner {
 
 		}
 		return results;
+	}
+
+	/**
+	 * A shard is asked for a share of the page, so a shard that holds more than its share stops early. The order check in mergeResults
+	 * only sees that when the held back hit sorts before the last hit of the page. Tied hits, such as a term list with no sort, put it after.
+	 */
+	private boolean isPageMissingHeldBackHits(int resultsSize) {
+		if (resultsSize >= pageLimit) {
+			return false;
+		}
+		for (ShardQueryResponse sr : shardResponses) {
+			if (sr.hasNext()) {
+				LOG.info("Page has {} of {} requested hits and shard {} of index {} has more. Retrying with full request.", resultsSize, pageLimit,
+						sr.getShardNumber(), sr.getIndexName());
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private HashMap<String, FieldConfig.FieldType> createSortTypeMap(List<FieldSort> fieldSortList) throws Exception {
