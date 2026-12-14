@@ -1,6 +1,7 @@
 package io.zulia.ai.embedding;
 
 import ai.djl.MalformedModelException;
+import ai.djl.engine.Engine;
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
 import ai.djl.huggingface.translator.TextEmbeddingTranslator;
 import ai.djl.inference.Predictor;
@@ -30,11 +31,30 @@ public class TextEmbeddingModel implements AutoCloseable {
 		return load(knownModel.getConfig());
 	}
 
+	public static TextEmbeddingModel load(KnownEmbeddingModel knownModel, ModelPrecision precision)
+			throws ModelNotFoundException, MalformedModelException, IOException {
+		return load(knownModel.getConfig(), precision);
+	}
+
 	public static TextEmbeddingModel load(EmbeddingModelConfig config) throws ModelNotFoundException, MalformedModelException, IOException {
+		return load(config, ModelPrecision.FP32);
+	}
+
+	public static TextEmbeddingModel load(EmbeddingModelConfig config, ModelPrecision precision)
+			throws ModelNotFoundException, MalformedModelException, IOException {
+		if (!config.precisions().contains(precision)) {
+			throw new IllegalArgumentException(
+					"Model <" + config.modelUrl() + "> publishes no <" + precision + "> ONNX graph, it publishes " + config.precisions());
+		}
 		if (config.modelUrl().startsWith("djl://")) {
 			return loadFromZoo(config);
 		}
-		return loadFromHuggingFace(config);
+		// ONNX Runtime's CPU kernels for half precision are far slower than float32, so a CPU run is refused rather than left to crawl
+		if (precision == ModelPrecision.FP16 && Engine.getEngine("OnnxRuntime").getGpuCount() == 0) {
+			throw new IllegalStateException("Model <" + config.modelUrl()
+					+ "> was asked for <FP16>, which runs only on a GPU, but ONNX Runtime found none. Load <FP32> on CPU, or put the onnxruntime_gpu library and CUDA on the path");
+		}
+		return loadFromHuggingFace(config, precision);
 	}
 
 	private static TextEmbeddingModel loadFromZoo(EmbeddingModelConfig config) throws ModelNotFoundException, MalformedModelException, IOException {
@@ -48,8 +68,9 @@ public class TextEmbeddingModel implements AutoCloseable {
 		return new TextEmbeddingModel(model, config);
 	}
 
-	private static TextEmbeddingModel loadFromHuggingFace(EmbeddingModelConfig config) throws ModelNotFoundException, MalformedModelException, IOException {
-		Path modelDir = HuggingFaceModelDownloader.downloadModel(config.modelUrl());
+	private static TextEmbeddingModel loadFromHuggingFace(EmbeddingModelConfig config, ModelPrecision precision)
+			throws ModelNotFoundException, MalformedModelException, IOException {
+		Path modelDir = HuggingFaceModelDownloader.downloadModel(config.modelUrl(), precision);
 
 		HuggingFaceTokenizer tokenizer = ModelTokenizers.forModel(modelDir, config.maxTokens());
 
@@ -63,8 +84,9 @@ public class TextEmbeddingModel implements AutoCloseable {
 		Criteria<String, float[]> criteria = Criteria.builder()
 				.setTypes(String.class, float[].class)
 				.optModelPath(modelDir)
+				.optModelName(precision.fileStem())
 				.optEngine("OnnxRuntime")
-				.optTranslator(new NamedInputTranslator(translator))
+				.optTranslator(new NamedInputTranslator<>(translator))
 				.build();
 
 		ZooModel<String, float[]> model = criteria.loadModel();

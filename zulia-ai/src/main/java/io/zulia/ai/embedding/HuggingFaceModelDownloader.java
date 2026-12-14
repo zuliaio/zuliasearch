@@ -19,7 +19,7 @@ public class HuggingFaceModelDownloader {
 	private static final Logger LOG = LoggerFactory.getLogger(HuggingFaceModelDownloader.class);
 
 	private static final String HF_BASE = "https://huggingface.co/";
-	private static final String[] ONNX_PATHS = { "onnx/model.onnx", "model.onnx" };
+	private static final String[] ONNX_DIRS = { "onnx/", "" };
 
 	private static final Path CACHE_DIR = resolveCacheDir();
 
@@ -35,17 +35,23 @@ public class HuggingFaceModelDownloader {
 	}
 
 	public static Path downloadModel(String modelUrl) throws IOException {
+		return downloadModel(modelUrl, ModelPrecision.FP32);
+	}
+
+	/** Fetches the graph for one precision plus the tokenizer and config. Precisions of one model share a cache directory. */
+	public static Path downloadModel(String modelUrl, ModelPrecision precision) throws IOException {
 		String modelId = extractModelId(modelUrl);
 		Path modelDir = CACHE_DIR.resolve(modelId.replace("/", "_"));
-		Path onnxFile = modelDir.resolve("model.onnx");
+		String onnxName = precision.onnxFileName();
+		Path onnxFile = modelDir.resolve(onnxName);
 		Path tokenizerFile = modelDir.resolve("tokenizer.json");
 		Path configFile = modelDir.resolve("config.json");
 
 		Files.createDirectories(modelDir);
 
 		if (!Files.exists(onnxFile)) {
-			downloadOnnxModel(modelId, onnxFile);
-			downloadExternalData(modelId, modelDir);
+			downloadOnnxModel(modelId, onnxName, onnxFile);
+			downloadExternalData(modelId, onnxName, modelDir);
 		}
 
 		if (!Files.exists(tokenizerFile)) {
@@ -66,10 +72,10 @@ public class HuggingFaceModelDownloader {
 		return modelDir;
 	}
 
-	private static void downloadOnnxModel(String modelId, Path target) throws IOException {
-		IOException failure = new IOException("No ONNX model found for " + modelId + " (tried: " + String.join(", ", ONNX_PATHS) + ")");
-		for (String onnxPath : ONNX_PATHS) {
-			String url = HF_BASE + modelId + "/resolve/main/" + onnxPath;
+	private static void downloadOnnxModel(String modelId, String onnxName, Path target) throws IOException {
+		IOException failure = new IOException("No ONNX model found for " + modelId + " (tried: " + ONNX_DIRS[0] + onnxName + ", " + ONNX_DIRS[1] + onnxName + ")");
+		for (String onnxDir : ONNX_DIRS) {
+			String url = HF_BASE + modelId + "/resolve/main/" + onnxDir + onnxName;
 			try {
 				downloadFile(url, target);
 				return;
@@ -84,16 +90,16 @@ public class HuggingFaceModelDownloader {
 
 	/**
 	 * Large exports keep their weights in an external data file next to the graph, which the graph references by
-	 * name, so it must sit in the same directory as model.onnx. Fetched when the repository has one.
+	 * name, so it must sit in the same directory as the graph. Fetched when the repository has one.
 	 */
-	private static void downloadExternalData(String modelId, Path modelDir) throws IOException {
-		Path dataFile = modelDir.resolve("model.onnx_data");
+	private static void downloadExternalData(String modelId, String onnxName, Path modelDir) throws IOException {
+		Path dataFile = modelDir.resolve(onnxName + "_data");
 		if (Files.exists(dataFile)) {
 			return;
 		}
-		for (String onnxPath : ONNX_PATHS) {
+		for (String onnxDir : ONNX_DIRS) {
 			try {
-				downloadFile(HF_BASE + modelId + "/resolve/main/" + onnxPath + "_data", dataFile);
+				downloadFile(HF_BASE + modelId + "/resolve/main/" + onnxDir + onnxName + "_data", dataFile);
 				return;
 			}
 			catch (IOException e) {

@@ -1,7 +1,17 @@
 package io.zulia.ai.embedding;
 
+import java.util.EnumSet;
+import java.util.Set;
+
 public record EmbeddingModelConfig(String modelUrl, int dimensions, String queryPrefix, String passagePrefix, Integer truncateDimensions,
-		boolean includeTokenTypes, String poolingMode, int maxTokens) {
+		boolean includeTokenTypes, String poolingMode, int maxTokens, Set<ModelPrecision> precisions) {
+
+	public EmbeddingModelConfig {
+		if (precisions == null || precisions.isEmpty()) {
+			throw new IllegalArgumentException("Model <" + modelUrl + "> must publish at least one precision, got <" + precisions + ">");
+		}
+		precisions = Set.copyOf(EnumSet.copyOf(precisions));
+	}
 
 	/** Sequence length most BERT style encoders were trained with, and the DJL tokenizer default. */
 	public static final int DEFAULT_MAX_TOKENS = 512;
@@ -28,6 +38,7 @@ public record EmbeddingModelConfig(String modelUrl, int dimensions, String query
 		private boolean includeTokenTypes;
 		private String poolingMode;
 		private int maxTokens = DEFAULT_MAX_TOKENS;
+		private Set<ModelPrecision> precisions = EnumSet.of(ModelPrecision.FP32);
 
 		private Builder(String modelUrl, int dimensions) {
 			this.modelUrl = modelUrl;
@@ -61,8 +72,15 @@ public record EmbeddingModelConfig(String modelUrl, int dimensions, String query
 			return this;
 		}
 
+		/** The ONNX graphs the repository publishes, one file per precision. Defaults to FP32 only. */
+		public Builder precisions(ModelPrecision first, ModelPrecision... rest) {
+			this.precisions = EnumSet.of(first, rest);
+			return this;
+		}
+
 		public EmbeddingModelConfig build() {
-			return new EmbeddingModelConfig(modelUrl, dimensions, queryPrefix, passagePrefix, truncateDimensions, includeTokenTypes, poolingMode, maxTokens);
+			return new EmbeddingModelConfig(modelUrl, dimensions, queryPrefix, passagePrefix, truncateDimensions, includeTokenTypes, poolingMode, maxTokens,
+					precisions);
 		}
 	}
 }

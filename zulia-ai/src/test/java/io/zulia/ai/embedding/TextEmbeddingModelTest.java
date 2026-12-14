@@ -1,5 +1,6 @@
 package io.zulia.ai.embedding;
 
+import ai.djl.engine.Engine;
 import io.zulia.util.VectorUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -9,7 +10,9 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class TextEmbeddingModelTest {
 
@@ -109,5 +112,42 @@ class TextEmbeddingModelTest {
 			}
 			assertEquals(1.0, Math.sqrt(norm), 1e-4);
 		}
+	}
+
+	@Test
+	void precisionTheRepositoryDoesNotPublishFailsByName() {
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+				() -> TextEmbeddingModel.load(KnownEmbeddingModel.ALL_MINILM_L6_V2, ModelPrecision.FP16));
+		assertTrue(e.getMessage().contains("<FP16>"), e.getMessage());
+	}
+
+	@Test
+	void halfPrecisionIsRefusedWithoutAGpu() {
+		assumeTrue(gpuCount() == 0, "a GPU is present, the half precision load is checked by halfPrecisionMatchesFloat32OnGpu");
+		IllegalStateException e = assertThrows(IllegalStateException.class,
+				() -> TextEmbeddingModel.load(KnownEmbeddingModel.GRANITE_EMBEDDING_ENGLISH_R2, ModelPrecision.FP16));
+		assertTrue(e.getMessage().contains("GPU"), e.getMessage());
+	}
+
+	@Test
+	void halfPrecisionMatchesFloat32OnGpu() throws Exception {
+		assumeTrue(gpuCount() > 0, "half precision runs only on a GPU");
+		List<String> texts = List.of("lung cancer immunotherapy", "A study on non-small cell lung cancer therapy options.",
+				"The history of Renaissance painting in Florence.");
+		List<float[]> full;
+		try (TextEmbeddingModel model = TextEmbeddingModel.load(KnownEmbeddingModel.GRANITE_EMBEDDING_ENGLISH_R2)) {
+			full = model.batchEmbed(texts);
+		}
+		try (TextEmbeddingModel model = TextEmbeddingModel.load(KnownEmbeddingModel.GRANITE_EMBEDDING_ENGLISH_R2, ModelPrecision.FP16)) {
+			List<float[]> half = model.batchEmbed(texts);
+			for (int i = 0; i < texts.size(); i++) {
+				float cosine = VectorUtil.cosineSimilarity(full.get(i), half.get(i));
+				assertTrue(cosine > 0.9999f, "text " + i + " has cosine " + cosine + " between the float32 and float16 graphs");
+			}
+		}
+	}
+
+	private static int gpuCount() {
+		return Engine.getEngine("OnnxRuntime").getGpuCount();
 	}
 }
