@@ -64,7 +64,7 @@ public class StatsController {
 		nodeStats.setJvmTotalMemoryMB((runtime.totalMemory()) / MB);
 		nodeStats.setJvmMaxMemoryMB((runtime.maxMemory()) / MB);
 		nodeStats.setFreeDataDirSpaceGB(freeDataDirSpaceGB);
-		nodeStats.setTotalDataDirSpaceGB(freeDataDirSpaceGB);
+		nodeStats.setTotalDataDirSpaceGB(totalDataDirSpaceGB);
 		nodeStats.setUsedDataDirSpaceGB(usedDataDirSpaceGB);
 		nodeStats.setZuliaVersion(ZuliaVersion.getVersion());
 

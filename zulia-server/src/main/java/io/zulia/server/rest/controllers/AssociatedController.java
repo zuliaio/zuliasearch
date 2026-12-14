@@ -150,6 +150,7 @@ public class AssociatedController {
 	}
 
 	@Get("/{indexName}/all")
+	@ExecuteOn(TaskExecutors.VIRTUAL)
 	@Produces(MediaType.APPLICATION_JSON)
 	@Operation(summary = "List all associated documents", description = "Returns metadata for all associated documents in the index, optionally filtered by a query")
 	public Flux<AssociatedMetadataDTO> getAllAssociatedForIndex(String indexName, @Nullable @QueryValue(ZuliaRESTConstants.QUERY) String query)
@@ -160,6 +161,7 @@ public class AssociatedController {
 	}
 
 	@Post("/{indexName}/{uniqueId}/{fileName}")
+	@ExecuteOn(TaskExecutors.VIRTUAL)
 	@Consumes(MediaType.MULTIPART_FORM_DATA)
 	@Produces(MediaType.TEXT_PLAIN)
 	@Operation(summary = "Store an associated file", description = "Uploads a file and associates it with a document, optionally including metadata JSON")

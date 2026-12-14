@@ -22,6 +22,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import io.zulia.ZuliaFieldConstants;
 import io.zulia.ZuliaRESTConstants;
 import io.zulia.rest.dto.AnalysisDTO;
 import io.zulia.rest.dto.DistinctCountDTO;
@@ -116,7 +117,7 @@ public class QueryController {
 				cursor, realtime,
 				concurrency);
 		QueryResponse qr = indexManager.query(qrBuilder.build());
-		return getJsonResponse(qr, cursor != null, truncate);
+		return getJsonResponse(qr, cursor != null, qrBuilder.getSortRequest(), truncate);
 
 	}
 
@@ -155,6 +156,9 @@ public class QueryController {
 		String fileName = "ZuliaDownload_" + Joiner.on("-").join(indexName) + "_" + now.format(formatter) + ".csv";
 		if (fields != null && !fields.isEmpty()) {
 			if (batch) {
+				if (!fetch) {
+					throw new IllegalArgumentException("Batch CSV export needs fetched documents but fetch=false was given.  Expecting fetch=true or no fetch parameter");
+				}
 				return getBatchStream(fields, batchSize, qrBuilder, indexManager, fileName);
 			}
 			else {
@@ -207,6 +211,8 @@ public class QueryController {
 		Writable writable = output -> {
 			try {
 				QueryResponse qr = indexManager.query(qrBuilder.build());
+				// start applies to the first page only, later pages resume from the last result
+				qrBuilder.clearStart();
 
 				String header = buildHeaderForCSV(fields);
 				output.write(header);
@@ -268,7 +274,12 @@ public class QueryController {
 		QueryRequest.Builder qrBuilder = QueryRequest.newBuilder().addAllIndex(indexName);
 		if (cursor != null) {
 			if (!cursor.equals("0")) {
-				qrBuilder.setLastResult(CursorHelper.getLastResultFromCursor(cursor));
+				try {
+					qrBuilder.setLastResult(CursorHelper.getLastResultFromCursor(cursor));
+				}
+				catch (RuntimeException e) {
+					throw new IllegalArgumentException("Invalid cursor <" + cursor + ">.  Expecting 0 or the cursor returned with the previous page", e);
+				}
 			}
 			if (sort == null || sort.isEmpty()) {
 				throw new IllegalArgumentException("Sort on unique value or value combination is required to use a cursor (i.e. id or title,id)");
@@ -459,6 +470,9 @@ public class QueryController {
 					String value = drillDown.substring(drillDown.indexOf(":") + 1);
 					labelToValues.computeIfAbsent(field, s -> new HashSet<>()).add(value);
 				}
+				else {
+					throw new IllegalArgumentException("Drill down <" + drillDown + "> should be in the form field:value");
+				}
 			}
 
 			for (String label : labelToValues.keySet()) {
@@ -535,13 +549,20 @@ public class QueryController {
 
 	}
 
-	private SearchResultsDTO getJsonResponse(QueryResponse qr, boolean cursor, boolean truncate) {
+	private SearchResultsDTO getJsonResponse(QueryResponse qr, boolean cursor, SortRequest sortRequest, boolean truncate) {
 
 		SearchResultsDTO searchResultsDTO = new SearchResultsDTO();
 		searchResultsDTO.setTotalHits(qr.getTotalHits());
 
 		if (cursor) {
-			searchResultsDTO.setCursor(CursorHelper.getUniqueSortedCursor(qr.getLastResult()));
+			// the unique sorted cursor drops the score, which a score sort needs to resume across shards
+			boolean scoreSort = sortRequest.getFieldSortList().stream().anyMatch(fieldSort -> ZuliaFieldConstants.SCORE_FIELD.equals(fieldSort.getSortField()));
+			if (scoreSort) {
+				searchResultsDTO.setCursor(CursorHelper.getStaticIndexCursor(qr.getLastResult()));
+			}
+			else {
+				searchResultsDTO.setCursor(CursorHelper.getUniqueSortedCursor(qr.getLastResult()));
+			}
 		}
 
 		if (!qr.getAnalysisResultList().isEmpty()) {
@@ -660,7 +681,10 @@ public class QueryController {
 		qr.getResultsList().stream().filter(ScoredResult::hasResultDocument).forEach(sr -> {
 			Document document = ResultHelper.getDocumentFromResultDocument(sr.getResultDocument());
 			try {
-				appendDocument(fields, responseBuilder, null, document);
+				// a row is added only once it is complete so a failed row leaves nothing behind
+				StringBuilder rowBuilder = new StringBuilder();
+				appendDocument(fields, rowBuilder, null, document);
+				responseBuilder.append(rowBuilder);
 			}
 			catch (Exception e) {
 				LOG.error(e.getMessage(), e);
@@ -694,13 +718,14 @@ public class QueryController {
 								}
 
 								if (o instanceof String str) {
-									responseBuilder.append(CSVUtil.quoteForCSV(str));
+									// the list is already inside one pair of quotes, so only double the inner quotes
+									responseBuilder.append(str.replace("\"", "\"\""));
 								}
 								else if (o instanceof Document doc) {
 									responseBuilder.append(doc.toJson().replace("\"", "\"\""));
 								}
 								else {
-									responseBuilder.append(o.toString());
+									responseBuilder.append(o.toString().replace("\"", "\"\""));
 								}
 							}
 							responseBuilder.append("\"");
