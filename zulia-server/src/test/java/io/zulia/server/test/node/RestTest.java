@@ -10,7 +10,10 @@ import io.zulia.client.rest.ZuliaRESTClient;
 import io.zulia.client.rest.options.SearchREST;
 import io.zulia.client.rest.options.TermsRESTOptions;
 import io.zulia.fields.FieldConfigBuilder;
+import io.zulia.message.ZuliaBase.Node;
 import io.zulia.message.ZuliaBase.NodeStats;
+import io.zulia.message.ZuliaIndex.IndexShardMapping;
+import io.zulia.message.ZuliaIndex.ShardMapping;
 import io.zulia.message.ZuliaServiceOuterClass.RestIndexSettingsResponse;
 import io.zulia.rest.dto.AssociatedMetadataDTO;
 import io.zulia.rest.dto.FacetDTO;
@@ -24,8 +27,10 @@ import io.zulia.rest.dto.NodesResponseDTO;
 import io.zulia.rest.dto.ScoredResultDTO;
 import io.zulia.rest.dto.SearchResultsDTO;
 import io.zulia.rest.dto.TermsResponseDTO;
+import io.zulia.server.config.cluster.MongoIndexService;
 import io.zulia.server.test.node.shared.RestNodeExtension;
 import io.zulia.server.test.node.shared.TestHelper;
+import io.zulia.server.util.MongoProvider;
 import io.zulia.util.ZuliaVersion;
 import org.bson.Document;
 import org.junit.jupiter.api.Assertions;
@@ -37,8 +42,18 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -177,6 +192,10 @@ public class RestTest {
 		ZuliaRESTClient restClient = restNodeExtension.getRESTClient();
 		NodeStats statsDTO = restClient.getStats();
 		Assertions.assertEquals(ZuliaVersion.getVersion(), statsDTO.getZuliaVersion());
+
+		File dataDir = new File(TestHelper.dataPath(), "node0");
+		Assertions.assertEquals(dataDir.getTotalSpace() / (1024.0 * 1024 * 1024), statsDTO.getTotalDataDirSpaceGB(), 0.001);
+		Assertions.assertEquals(statsDTO.getTotalDataDirSpaceGB(), statsDTO.getFreeDataDirSpaceGB() + statsDTO.getUsedDataDirSpaceGB(), 0.001);
 	}
 
 	@Test
@@ -417,6 +436,181 @@ public class RestTest {
 		searchResultsDTO = restClient.search(new SearchREST("index1").setQuery("title:madeupthings"));
 		Assertions.assertEquals(0, searchResultsDTO.getTotalHits());
 
+	}
+
+	@Test
+	@Order(8)
+	public void nodesWithoutIndexSettingsTest() throws Exception {
+		ZuliaRESTClient restClient = restNodeExtension.getRESTClient();
+		MongoIndexService indexService = new MongoIndexService(MongoProvider.getMongoClient(), clusterName());
+
+		// an index is a shard mapping without settings for a moment while it is created or deleted
+		Node node = Node.newBuilder().setServerAddress("localhost").setServicePort(TestHelper.servicePort(0)).setRestPort(TestHelper.restPort(0)).build();
+		ShardMapping shardMapping = ShardMapping.newBuilder().setShardNumber(0).setPrimaryNode(node).build();
+		indexService.storeIndexShardMapping(IndexShardMapping.newBuilder().setIndexName("noSettings").setNumberOfShards(1).addShardMapping(shardMapping).build());
+		try {
+			NodesResponseDTO nodesResponseDTO = restClient.getNodes(false);
+			List<IndexMappingDTO> indexMappings = nodesResponseDTO.getMembers().getFirst().getIndexMappings();
+			Assertions.assertEquals(3, indexMappings.size());
+			IndexMappingDTO noSettings = indexMappings.stream().filter(indexMapping -> indexMapping.getName().equals("noSettings")).findFirst().orElseThrow();
+			Assertions.assertEquals(-1, noSettings.getIndexWeight());
+		}
+		finally {
+			indexService.removeIndexShardMapping("noSettings");
+		}
+	}
+
+	@Test
+	@Order(9)
+	public void fetchDoesNotReadAssociatedFilesTest() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = restNodeExtension.getGrpcClient();
+		ZuliaRESTClient restClient = restNodeExtension.getRESTClient();
+
+		Store store = new Store("fileDoc", "index2");
+		store.setResultDocument(new Document("id", "fileDoc").append("title", "has a file"));
+		zuliaWorkPool.store(store);
+		restClient.storeAssociated("index2", "fileDoc", "file.txt", null, "file content".getBytes(StandardCharsets.UTF_8));
+
+		// with the chunks gone the file content cannot be read, so the fetch only succeeds if it never asks for it
+		MongoProvider.getMongoClient().getDatabase(clusterName() + "_index2_fs").getCollection("associatedFiles.chunks").deleteMany(new Document());
+
+		Document document = restClient.fetchRecord("index2", "fileDoc", true);
+		Assertions.assertEquals("has a file", document.getString("title"));
+	}
+
+	@Test
+	@Order(10)
+	public void drillDownWithoutValueTest() throws Exception {
+		HttpResponse<String> response = get("/query?index=index1&facet=year&drillDown=year");
+		Assertions.assertEquals(400, response.statusCode());
+		Assertions.assertTrue(response.body().contains("Drill down <year> should be in the form field:value"), response.body());
+	}
+
+	@Test
+	@Order(10)
+	public void invalidCursorTest() throws Exception {
+		HttpResponse<String> response = get("/query?index=index1&sort=id&rows=1&cursor=abc!");
+		Assertions.assertEquals(400, response.statusCode());
+		Assertions.assertTrue(response.body().contains("Invalid cursor <abc!>"), response.body());
+	}
+
+	@Test
+	@Order(11)
+	public void csvInit() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = restNodeExtension.getGrpcClient();
+
+		ClientIndexConfig indexConfig = new ClientIndexConfig();
+		indexConfig.addDefaultSearchField("title");
+		indexConfig.addFieldConfig(FieldConfigBuilder.createString("id").indexAs(DefaultAnalyzers.LC_KEYWORD).sort());
+		indexConfig.addFieldConfig(FieldConfigBuilder.createString("title").indexAs(DefaultAnalyzers.STANDARD));
+		indexConfig.setIndexName("csvIndex");
+		indexConfig.setNumberOfShards(1);
+		zuliaWorkPool.createIndex(indexConfig);
+
+		for (int i = 0; i < 10; i++) {
+			Document document = new Document("id", "c" + i).append("title", "t" + i);
+			if (i == 0) {
+				document.append("authors", List.of("John Smith", "A,B", "say \"hi\"", "plain"));
+				document.append("groups", List.of(List.of("say \"hi\"")));
+			}
+			if (i == 1) {
+				// a null list element fails the row after its first columns are written
+				document.append("tags", Arrays.asList("a", null));
+			}
+			Store store = new Store("c" + i, "csvIndex");
+			store.setResultDocument(document);
+			zuliaWorkPool.store(store);
+		}
+
+		SearchResultsDTO searchResultsDTO = restNodeExtension.getRESTClient().search(new SearchREST("csvIndex").setRealtime(true));
+		Assertions.assertEquals(10, searchResultsDTO.getTotalHits());
+	}
+
+	@Test
+	@Order(12)
+	public void csvListFieldTest() throws Exception {
+		HttpResponse<String> response = get("/query/csv?index=csvIndex&q=id:c0&rows=1&fl=id&fl=authors&fl=groups");
+		Assertions.assertEquals(200, response.statusCode());
+		Assertions.assertEquals("id,authors,groups\nc0,\"John Smith;A,B;say \"\"hi\"\";plain\",\"[say \"\"hi\"\"]\"\n", response.body());
+	}
+
+	@Test
+	@Order(12)
+	public void csvFailedRowTest() throws Exception {
+		HttpResponse<String> response = get("/query/csv?index=csvIndex&sort=id&rows=3&fl=id&fl=tags&fl=title");
+		Assertions.assertEquals(200, response.statusCode());
+		Assertions.assertEquals("id,tags,title\nc0,,t0\nc2,,t2\n", response.body());
+	}
+
+	@Test
+	@Order(12)
+	public void csvBatchWithStartTest() throws Exception {
+		HttpResponse<String> response = get("/query/csv?index=csvIndex&sort=id&fl=id&batch=true&batchSize=3&start=2");
+		Assertions.assertEquals(200, response.statusCode());
+		Assertions.assertEquals("id\nc2\nc3\nc4\nc5\nc6\nc7\nc8\nc9\n", response.body());
+	}
+
+	@Test
+	@Order(12)
+	public void csvBatchWithoutFetchTest() throws Exception {
+		HttpResponse<String> response = get("/query/csv?index=csvIndex&fl=id&batch=true&fetch=false");
+		Assertions.assertEquals(400, response.statusCode());
+		Assertions.assertTrue(response.body().contains("fetch=false"), response.body());
+	}
+
+	@Test
+	@Order(13)
+	public void scoreSortCursorTest() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = restNodeExtension.getGrpcClient();
+		ZuliaRESTClient restClient = restNodeExtension.getRESTClient();
+
+		ClientIndexConfig indexConfig = new ClientIndexConfig();
+		indexConfig.addDefaultSearchField("title");
+		indexConfig.addFieldConfig(FieldConfigBuilder.createString("id").indexAs(DefaultAnalyzers.LC_KEYWORD).sort());
+		indexConfig.addFieldConfig(FieldConfigBuilder.createString("title").indexAs(DefaultAnalyzers.STANDARD));
+		indexConfig.setIndexName("scoreIndex");
+		indexConfig.setNumberOfShards(3);
+		zuliaWorkPool.createIndex(indexConfig);
+
+		int documentCount = 40;
+		for (int i = 0; i < documentCount; i++) {
+			String title = "cat ".repeat(i % 5 + 1) + "dog ".repeat(i % 7);
+			Store store = new Store("s" + i, "scoreIndex");
+			store.setResultDocument(new Document("id", "s" + i).append("title", title.trim()));
+			zuliaWorkPool.store(store);
+		}
+
+		Set<String> ids = new HashSet<>();
+		List<Float> scores = new ArrayList<>();
+		String cursor = "0";
+		for (int page = 0; page <= documentCount; page++) {
+			SearchREST search = new SearchREST("scoreIndex").setQuery("title:cat").setSort("zuliaScore:DESC", "id").setRows(4).setCursor(cursor)
+					.setRealtime(true);
+			SearchResultsDTO searchResultsDTO = restClient.search(search);
+			Assertions.assertEquals(documentCount, searchResultsDTO.getTotalHits());
+			if (searchResultsDTO.getResults() == null) {
+				break;
+			}
+			for (ScoredResultDTO result : searchResultsDTO.getResults()) {
+				Assertions.assertTrue(ids.add(result.getId()), "Document " + result.getId() + " returned twice");
+				scores.add(result.getScore());
+			}
+			cursor = searchResultsDTO.getCursor();
+		}
+
+		Assertions.assertEquals(documentCount, ids.size());
+		Assertions.assertEquals(scores.stream().sorted(Comparator.reverseOrder()).toList(), scores);
+	}
+
+	private static String clusterName() {
+		return TestHelper.getZuliaNodes().getFirst().getZuliaConfig().getClusterName();
+	}
+
+	private static HttpResponse<String> get(String pathAndQuery) throws Exception {
+		try (HttpClient httpClient = HttpClient.newHttpClient()) {
+			HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + TestHelper.restPort(0) + pathAndQuery)).build();
+			return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+		}
 	}
 
 }
