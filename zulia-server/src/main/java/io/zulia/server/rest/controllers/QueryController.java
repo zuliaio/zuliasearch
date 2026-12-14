@@ -273,7 +273,12 @@ public class QueryController {
 		QueryRequest.Builder qrBuilder = QueryRequest.newBuilder().addAllIndex(indexName);
 		if (cursor != null) {
 			if (!cursor.equals("0")) {
-				qrBuilder.setLastResult(CursorHelper.getLastResultFromCursor(cursor));
+				try {
+					qrBuilder.setLastResult(CursorHelper.getLastResultFromCursor(cursor));
+				}
+				catch (RuntimeException e) {
+					throw new IllegalArgumentException("Invalid cursor <" + cursor + ">.  Expecting 0 or the cursor returned with the previous page", e);
+				}
 			}
 			if (sort == null || sort.isEmpty()) {
 				throw new IllegalArgumentException("Sort on unique value or value combination is required to use a cursor (i.e. id or title,id)");
