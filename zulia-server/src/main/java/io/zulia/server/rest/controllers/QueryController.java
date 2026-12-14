@@ -22,6 +22,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import io.zulia.ZuliaFieldConstants;
 import io.zulia.ZuliaRESTConstants;
 import io.zulia.rest.dto.AnalysisDTO;
 import io.zulia.rest.dto.DistinctCountDTO;
@@ -116,7 +117,7 @@ public class QueryController {
 				cursor, realtime,
 				concurrency);
 		QueryResponse qr = indexManager.query(qrBuilder.build());
-		return getJsonResponse(qr, cursor != null, truncate);
+		return getJsonResponse(qr, cursor != null, qrBuilder.getSortRequest(), truncate);
 
 	}
 
@@ -548,13 +549,20 @@ public class QueryController {
 
 	}
 
-	private SearchResultsDTO getJsonResponse(QueryResponse qr, boolean cursor, boolean truncate) {
+	private SearchResultsDTO getJsonResponse(QueryResponse qr, boolean cursor, SortRequest sortRequest, boolean truncate) {
 
 		SearchResultsDTO searchResultsDTO = new SearchResultsDTO();
 		searchResultsDTO.setTotalHits(qr.getTotalHits());
 
 		if (cursor) {
-			searchResultsDTO.setCursor(CursorHelper.getUniqueSortedCursor(qr.getLastResult()));
+			// the unique sorted cursor drops the score, which a score sort needs to resume across shards
+			boolean scoreSort = sortRequest.getFieldSortList().stream().anyMatch(fieldSort -> ZuliaFieldConstants.SCORE_FIELD.equals(fieldSort.getSortField()));
+			if (scoreSort) {
+				searchResultsDTO.setCursor(CursorHelper.getStaticIndexCursor(qr.getLastResult()));
+			}
+			else {
+				searchResultsDTO.setCursor(CursorHelper.getUniqueSortedCursor(qr.getLastResult()));
+			}
 		}
 
 		if (!qr.getAnalysisResultList().isEmpty()) {
