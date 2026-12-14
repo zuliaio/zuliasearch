@@ -469,6 +469,9 @@ public class QueryController {
 					String value = drillDown.substring(drillDown.indexOf(":") + 1);
 					labelToValues.computeIfAbsent(field, s -> new HashSet<>()).add(value);
 				}
+				else {
+					throw new IllegalArgumentException("Drill down <" + drillDown + "> should be in the form field:value");
+				}
 			}
 
 			for (String label : labelToValues.keySet()) {
