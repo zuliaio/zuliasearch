@@ -210,6 +210,8 @@ public class QueryController {
 		Writable writable = output -> {
 			try {
 				QueryResponse qr = indexManager.query(qrBuilder.build());
+				// start applies to the first page only, later pages resume from the last result
+				qrBuilder.clearStart();
 
 				String header = buildHeaderForCSV(fields);
 				output.write(header);
