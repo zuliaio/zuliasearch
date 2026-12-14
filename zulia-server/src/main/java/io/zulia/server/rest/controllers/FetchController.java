@@ -22,6 +22,7 @@ import io.zulia.server.node.ZuliaNode;
 import io.zulia.util.ResultHelper;
 import org.bson.Document;
 
+import static io.zulia.message.ZuliaQuery.FetchType;
 import static io.zulia.message.ZuliaServiceOuterClass.FetchRequest;
 import static io.zulia.message.ZuliaServiceOuterClass.FetchResponse;
 
@@ -66,6 +67,8 @@ public class FetchController {
 		FetchRequest.Builder fetchRequest = FetchRequest.newBuilder();
 		fetchRequest.setIndexName(indexName);
 		fetchRequest.setUniqueId(uniqueId);
+		// the default is FULL, which loads every associated file into memory for a response that never returns them
+		fetchRequest.setAssociatedFetchType(FetchType.NONE);
 		if (realtime != null) {
 			fetchRequest.setRealtime(realtime);
 		}
