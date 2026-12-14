@@ -34,7 +34,7 @@ micronaut:
 
 # mongoDB info
 mongodb:
-  uri: mongodb://localhost:27017/retryWrites=false&retryReads=false
+  uri: mongodb://localhost:27017/?retryWrites=false&retryReads=false
   auth-db:
     name: zuliaAuthTest
     collection: refreshTokens

@@ -14,7 +14,8 @@ import jakarta.validation.constraints.NotNull;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
-@MongoRepository
+// the same database the TTL index is created in. Without it the repository used the database of the connection string.
+@MongoRepository(databaseName = "${mongodb.auth-db.name}")
 public abstract class RefreshTokenRepository implements CrudRepository<RefreshTokenEntity, String> {
 
 	private final MongoRefreshTokenConfiguration mongoConf;
