@@ -21,6 +21,7 @@ import io.zulia.message.ZuliaServiceOuterClass.GetIndexSettingsResponse;
 import io.zulia.rest.dto.IndexMappingDTO;
 import io.zulia.rest.dto.NodeDTO;
 import io.zulia.rest.dto.NodesResponseDTO;
+import io.zulia.server.exceptions.IndexDoesNotExistException;
 import io.zulia.server.index.ZuliaIndexManager;
 import io.zulia.server.node.ZuliaNode;
 
@@ -98,10 +99,13 @@ public class NodesController {
 				indexMappingDTO.setName(indexShardMapping.getIndexName());
 
 				int indexWeight = -1;
-				GetIndexSettingsResponse indexSettings = indexManager.getIndexSettings(
-						ZuliaServiceOuterClass.GetIndexSettingsRequest.newBuilder().setIndexName(indexShardMapping.getIndexName()).build());
-				if (indexSettings != null) { //paranoid
+				try {
+					GetIndexSettingsResponse indexSettings = indexManager.getIndexSettings(
+							ZuliaServiceOuterClass.GetIndexSettingsRequest.newBuilder().setIndexName(indexShardMapping.getIndexName()).build());
 					indexWeight = indexSettings.getIndexSettings().getIndexWeight();
+				}
+				catch (IndexDoesNotExistException e) {
+					// a shard mapping exists without settings for a moment while an index is created or deleted
 				}
 
 				indexMappingDTO.setIndexWeight(indexWeight);
