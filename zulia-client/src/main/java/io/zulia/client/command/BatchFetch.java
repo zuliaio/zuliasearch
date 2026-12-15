@@ -80,6 +80,10 @@ public class BatchFetch extends SimpleCommand<BatchFetchRequest, BatchFetchResul
 
 		Iterator<FetchResponse> batchFetchResponse = service.batchFetch(getRequest());
 
+		// The call returns before the server answers, so a failure would only show up once the caller reads the results.
+		// Waiting for the first response here lets the pool retry it like any other command.
+		batchFetchResponse.hasNext();
+
 		return new BatchFetchResult(batchFetchResponse);
 	}
 
