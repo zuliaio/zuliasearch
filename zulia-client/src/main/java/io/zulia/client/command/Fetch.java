@@ -2,21 +2,22 @@ package io.zulia.client.command;
 
 import io.zulia.client.command.base.ShardRoutableCommand;
 import io.zulia.client.command.base.SimpleCommand;
+import io.zulia.client.command.builder.DocumentOptions;
 import io.zulia.client.pool.ZuliaConnection;
 import io.zulia.client.result.FetchResult;
+import io.zulia.message.ZuliaBase.PrimaryReplicaSettings;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
-
-import io.zulia.message.ZuliaBase.PrimaryReplicaSettings;
 
 import static io.zulia.message.ZuliaQuery.FetchType;
 import static io.zulia.message.ZuliaServiceGrpc.ZuliaServiceBlockingStub;
 import static io.zulia.message.ZuliaServiceOuterClass.FetchRequest;
 import static io.zulia.message.ZuliaServiceOuterClass.FetchResponse;
 
-public class Fetch extends SimpleCommand<FetchRequest, FetchResult> implements ShardRoutableCommand {
+public class Fetch extends SimpleCommand<FetchRequest, FetchResult> implements ShardRoutableCommand, DocumentOptions {
 
 	private String uniqueId;
 	private String indexName;
@@ -75,6 +76,7 @@ public class Fetch extends SimpleCommand<FetchRequest, FetchResult> implements S
 		return documentMaskedFields;
 	}
 
+	@Override
 	public Fetch addDocumentMaskedField(String documentMaskedField) {
 		if (documentMaskedFields.isEmpty()) {
 			documentMaskedFields = new LinkedHashSet<>();
@@ -84,15 +86,28 @@ public class Fetch extends SimpleCommand<FetchRequest, FetchResult> implements S
 		return this;
 	}
 
+	@Override
+	public Fetch addDocumentMaskedFields(Collection<String> documentMaskedFields) {
+		documentMaskedFields.forEach(this::addDocumentMaskedField);
+		return this;
+	}
+
 	public Set<String> getDocumentFields() {
 		return documentFields;
 	}
 
+	@Override
 	public Fetch addDocumentField(String documentField) {
 		if (documentFields.isEmpty()) {
 			this.documentFields = new LinkedHashSet<>();
 		}
 		documentFields.add(documentField);
+		return this;
+	}
+
+	@Override
+	public Fetch addDocumentFields(Collection<String> documentFields) {
+		documentFields.forEach(this::addDocumentField);
 		return this;
 	}
 
@@ -109,6 +124,7 @@ public class Fetch extends SimpleCommand<FetchRequest, FetchResult> implements S
 		return realtime;
 	}
 
+	@Override
 	public Fetch setRealtime(boolean realtime) {
 		this.realtime = realtime;
 		return this;

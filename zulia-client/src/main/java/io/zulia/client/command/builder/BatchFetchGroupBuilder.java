@@ -3,14 +3,12 @@ package io.zulia.client.command.builder;
 import io.zulia.message.ZuliaQuery.FetchType;
 import io.zulia.message.ZuliaServiceOuterClass.BatchFetchGroup;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Set;
 
-public class BatchFetchGroupBuilder {
+public class BatchFetchGroupBuilder implements DocumentOptions {
 
 	private final String indexName;
 	private final Set<String> uniqueIds;
@@ -41,6 +39,7 @@ public class BatchFetchGroupBuilder {
 		return this;
 	}
 
+	@Override
 	public BatchFetchGroupBuilder addDocumentField(String documentField) {
 		if (documentFields.isEmpty()) {
 			documentFields = new LinkedHashSet<>();
@@ -49,6 +48,7 @@ public class BatchFetchGroupBuilder {
 		return this;
 	}
 
+	@Override
 	public BatchFetchGroupBuilder addDocumentFields(Collection<String> documentFields) {
 		if (this.documentFields.isEmpty()) {
 			this.documentFields = new LinkedHashSet<>();
@@ -57,6 +57,7 @@ public class BatchFetchGroupBuilder {
 		return this;
 	}
 
+	@Override
 	public BatchFetchGroupBuilder addDocumentMaskedField(String documentMaskedField) {
 		if (documentMaskedFields.isEmpty()) {
 			documentMaskedFields = new LinkedHashSet<>();
@@ -65,6 +66,7 @@ public class BatchFetchGroupBuilder {
 		return this;
 	}
 
+	@Override
 	public BatchFetchGroupBuilder addDocumentMaskedFields(Collection<String> documentMaskedFields) {
 		if (this.documentMaskedFields.isEmpty()) {
 			this.documentMaskedFields = new LinkedHashSet<>();
@@ -73,6 +75,7 @@ public class BatchFetchGroupBuilder {
 		return this;
 	}
 
+	@Override
 	public BatchFetchGroupBuilder setRealtime(boolean realtime) {
 		this.realtime = realtime;
 		return this;

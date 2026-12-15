@@ -10,7 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-public class FetchHits {
+public class FetchHits implements DocumentOptions {
 
 	public static final int DEFAULT_BATCH_SIZE = 250;
 
@@ -55,26 +55,31 @@ public class FetchHits {
 		return this;
 	}
 
+	@Override
 	public FetchHits addDocumentField(String documentField) {
 		documentFields.add(documentField);
 		return this;
 	}
 
+	@Override
 	public FetchHits addDocumentFields(Collection<String> documentFields) {
 		this.documentFields.addAll(documentFields);
 		return this;
 	}
 
+	@Override
 	public FetchHits addDocumentMaskedField(String documentMaskedField) {
 		documentMaskedFields.add(documentMaskedField);
 		return this;
 	}
 
+	@Override
 	public FetchHits addDocumentMaskedFields(Collection<String> documentMaskedFields) {
 		this.documentMaskedFields.addAll(documentMaskedFields);
 		return this;
 	}
 
+	@Override
 	public FetchHits setRealtime(boolean realtime) {
 		this.realtime = realtime;
 		return this;
