@@ -1,19 +1,29 @@
 package io.zulia.client.pool;
 
+import com.google.common.collect.Lists;
 import com.google.common.util.concurrent.ListenableFuture;
 import io.zulia.client.command.*;
+import io.zulia.client.command.builder.FetchHits;
 import io.zulia.client.command.builder.Search;
 import io.zulia.client.config.ClientIndexConfig;
 import io.zulia.client.config.ZuliaPoolConfig;
 import io.zulia.client.result.*;
 import io.zulia.fields.GsonDocumentMapper;
+import io.zulia.message.ZuliaBase.ResultDocument;
 import io.zulia.message.ZuliaIndex.IndexAlias;
+import io.zulia.message.ZuliaQuery.FetchType;
+import io.zulia.message.ZuliaQuery.LastResult;
 import io.zulia.message.ZuliaQuery.ScoredResult;
 import io.zulia.util.ResultHelper;
 import org.bson.Document;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 public class ZuliaWorkPool extends ZuliaBaseWorkPool {
 
@@ -263,6 +273,65 @@ public class ZuliaWorkPool extends ZuliaBaseWorkPool {
 			resultHandler.accept(searchResult);
 			search.setLastResult(searchResult);
 			searchResult = search(search);
+		}
+	}
+
+	public List<ScoredResult> searchAllThenFetch(Search search, Predicate<CompleteResult> resultHandler) throws Exception {
+		return searchAllThenFetch(search, FetchHits.DEFAULT_BATCH_SIZE, resultHandler);
+	}
+
+	public List<ScoredResult> searchAllThenFetch(Search search, int fetchBatchSize, Predicate<CompleteResult> resultHandler) throws Exception {
+		if (search.getRequest().getHighlightRequestCount() > 0 || search.getRequest().getAnalysisRequestCount() > 0) {
+			throw new IllegalArgumentException("Highlighting and analysis need the document during the search and cannot be used with search then fetch");
+		}
+
+		FetchType resultFetchType = search.getResultFetchType();
+		if (FetchType.NONE.equals(resultFetchType) || FetchType.META.equals(resultFetchType)) {
+			throw new IllegalArgumentException("Search then fetch requires a fetch type of FULL or ALL but was <" + resultFetchType + ">");
+		}
+
+		LastResult lastResult = search.getLastResult();
+		Map<HitKey, ScoredResult> hits = new LinkedHashMap<>();
+		try {
+			search.setResultFetchType(FetchType.NONE);
+			searchAllAsScoredResult(search, hit -> hits.putIfAbsent(HitKey.of(hit), hit));
+		}
+		finally {
+			search.setResultFetchType(resultFetchType).setLastResult(lastResult);
+		}
+
+		return fetchHits(
+				new FetchHits(hits.values()).setResultFetchType(resultFetchType).setBatchSize(fetchBatchSize).addDocumentFields(search.getDocumentFields())
+						.addDocumentMaskedFields(search.getDocumentMaskedFields()).setRealtime(search.getRealtime()), resultHandler);
+	}
+
+	public List<ScoredResult> fetchHits(FetchHits fetchHits, Predicate<CompleteResult> resultHandler) throws Exception {
+		List<ScoredResult> missing = new ArrayList<>();
+		for (List<ScoredResult> batch : Lists.partition(fetchHits.getHits(), fetchHits.getBatchSize())) {
+
+			Map<HitKey, ResultDocument> documents = new HashMap<>();
+			batchFetch(fetchHits.createBatchFetch(batch)).getFetchResults(fetchResult -> {
+				if (fetchResult.hasResultDocument()) {
+					documents.put(new HitKey(fetchResult.getIndexName(), fetchResult.getUniqueId()), fetchResult.getResultDocument());
+				}
+			});
+
+			for (ScoredResult hit : batch) {
+				ResultDocument document = documents.get(HitKey.of(hit));
+				if (document == null) {
+					missing.add(hit);
+				}
+				else if (!resultHandler.test(new CompleteResult(hit.toBuilder().setResultDocument(document).build()))) {
+					return missing;
+				}
+			}
+		}
+		return missing;
+	}
+
+	private record HitKey(String indexName, String uniqueId) {
+		static HitKey of(ScoredResult hit) {
+			return new HitKey(hit.getIndexName(), hit.getUniqueId());
 		}
 	}
 
