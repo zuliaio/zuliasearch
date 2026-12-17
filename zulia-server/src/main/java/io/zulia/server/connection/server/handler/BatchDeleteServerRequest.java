@@ -21,13 +21,13 @@ public class BatchDeleteServerRequest {
 			indexManager.batchDelete(request, responseObserver);
 			responseObserver.onCompleted();
 		}
-		catch (Exception e) {
-			responseObserver.onError(e);
+		catch (Throwable e) {
+			responseObserver.onError(ServerRequestHandler.toStatusException(e));
 			onError(e);
 		}
 	}
 
-	protected void onError(Exception e) {
+	protected void onError(Throwable e) {
 		LOG.error("Failed to handle batch delete", e);
 	}
 }

@@ -1,19 +1,29 @@
 package io.zulia.client.pool;
 
+import com.google.common.collect.Lists;
 import com.google.common.util.concurrent.ListenableFuture;
 import io.zulia.client.command.*;
+import io.zulia.client.command.builder.FetchHits;
 import io.zulia.client.command.builder.Search;
 import io.zulia.client.config.ClientIndexConfig;
 import io.zulia.client.config.ZuliaPoolConfig;
 import io.zulia.client.result.*;
 import io.zulia.fields.GsonDocumentMapper;
+import io.zulia.message.ZuliaBase.ResultDocument;
 import io.zulia.message.ZuliaIndex.IndexAlias;
+import io.zulia.message.ZuliaQuery.FetchType;
+import io.zulia.message.ZuliaQuery.LastResult;
 import io.zulia.message.ZuliaQuery.ScoredResult;
 import io.zulia.util.ResultHelper;
 import org.bson.Document;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 public class ZuliaWorkPool extends ZuliaBaseWorkPool {
 
@@ -258,11 +268,97 @@ public class ZuliaWorkPool extends ZuliaBaseWorkPool {
 			throw new IllegalArgumentException("Amount must be set to page size for search all");
 		}
 
-		SearchResult searchResult = search(search);
-		while (searchResult.hasResults()) {
-			resultHandler.accept(searchResult);
-			search.setLastResult(searchResult);
-			searchResult = search(search);
+		int start = search.getStart();
+		LastResult lastResult = search.getRequest().hasLastResult() ? search.getLastResult() : null;
+		try {
+			SearchResult searchResult = search(search);
+			// later pages resume from the last result, so start applies only to the first page
+			search.setStart(0);
+			while (searchResult.hasResults()) {
+				resultHandler.accept(searchResult);
+				search.setLastResult(searchResult);
+				searchResult = search(search);
+			}
+		}
+		finally {
+			search.setStart(start);
+			if (lastResult != null) {
+				search.setLastResult(lastResult);
+			}
+			else {
+				search.clearLastResult();
+			}
+		}
+	}
+
+	public FetchHitsResult searchAllThenFetch(Search search, Predicate<CompleteResult> resultHandler) throws Exception {
+		return searchAllThenFetch(search, FetchHits.DEFAULT_BATCH_SIZE, resultHandler);
+	}
+
+	public FetchHitsResult searchAllThenFetch(Search search, int fetchBatchSize, Predicate<CompleteResult> resultHandler) throws Exception {
+		if (fetchBatchSize <= 0) {
+			throw new IllegalArgumentException("Batch size must be greater than 0 but was <" + fetchBatchSize + ">");
+		}
+		if (search.getRequest().getHighlightRequestCount() > 0 || search.getRequest().getAnalysisRequestCount() > 0) {
+			throw new IllegalArgumentException("Highlighting and analysis need the document during the search and cannot be used with search then fetch");
+		}
+
+		FetchType resultFetchType = search.getResultFetchType();
+		if (FetchType.NONE.equals(resultFetchType)) {
+			throw new IllegalArgumentException("Search then fetch requires a fetch type of FULL, META or ALL but was <" + resultFetchType + ">");
+		}
+
+		Map<HitKey, ScoredResult> hits = new LinkedHashMap<>();
+		try {
+			search.setResultFetchType(FetchType.NONE);
+			searchAllAsScoredResult(search, hit -> hits.putIfAbsent(HitKey.of(hit), hit));
+		}
+		finally {
+			search.setResultFetchType(resultFetchType);
+		}
+
+		return fetchHits(
+				new FetchHits(hits.values()).setResultFetchType(resultFetchType).setBatchSize(fetchBatchSize).addDocumentFields(search.getDocumentFields())
+						.addDocumentMaskedFields(search.getDocumentMaskedFields()).setRealtime(search.getRealtime())
+						.setPrimaryReplicaSettings(search.getPrimaryReplicaSettings()), resultHandler);
+	}
+
+	public FetchHitsResult fetchHits(FetchHits fetchHits, Predicate<CompleteResult> resultHandler) throws Exception {
+		List<ScoredResult> missing = new ArrayList<>();
+		List<ScoredResult> changed = new ArrayList<>();
+		for (List<ScoredResult> batch : Lists.partition(fetchHits.getHits(), fetchHits.getBatchSize())) {
+
+			Map<HitKey, ResultDocument> documents = new HashMap<>();
+			// buffered so the pool can retry a batch that fails partway
+			batchFetch(fetchHits.createBatchFetch(batch).setBufferResults(true)).getFetchResults(fetchResult -> {
+				if (fetchResult.isFound()) {
+					documents.put(new HitKey(fetchResult.getIndexName(), fetchResult.getUniqueId()), fetchResult.getResultDocument());
+				}
+			});
+
+			for (ScoredResult hit : batch) {
+				ResultDocument document = documents.get(HitKey.of(hit));
+				if (document == null) {
+					missing.add(hit);
+					continue;
+				}
+
+				if (hit.getTimestamp() > 0 && hit.getTimestamp() != document.getTimestamp()) {
+					changed.add(hit);
+				}
+
+				ScoredResult result = hit.toBuilder().setResultDocument(document).setTimestamp(document.getTimestamp()).build();
+				if (!resultHandler.test(new CompleteResult(result))) {
+					return new FetchHitsResult(missing, changed, true);
+				}
+			}
+		}
+		return new FetchHitsResult(missing, changed, false);
+	}
+
+	private record HitKey(String indexName, String uniqueId) {
+		static HitKey of(ScoredResult hit) {
+			return new HitKey(hit.getIndexName(), hit.getUniqueId());
 		}
 	}
 

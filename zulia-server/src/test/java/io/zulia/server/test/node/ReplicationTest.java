@@ -1,12 +1,15 @@
 package io.zulia.server.test.node;
 
 import io.zulia.DefaultAnalyzers;
+import io.zulia.client.command.BatchFetch;
 import io.zulia.client.command.Fetch;
 import io.zulia.client.command.Store;
+import io.zulia.client.command.builder.BatchFetchGroupBuilder;
 import io.zulia.client.command.builder.ScoredQuery;
 import io.zulia.client.command.builder.Search;
 import io.zulia.client.config.ClientIndexConfig;
 import io.zulia.client.pool.ZuliaWorkPool;
+import io.zulia.client.result.FetchHitsResult;
 import io.zulia.client.result.FetchResult;
 import io.zulia.client.result.SearchResult;
 import io.zulia.doc.ResultDocBuilder;
@@ -28,6 +31,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 public class ReplicationTest {
@@ -37,6 +42,7 @@ public class ReplicationTest {
 
 	private static final String INDEX = "replicationTest";
 	private static final int DOC_COUNT = 50;
+	private static final int EXTRA_DOC_COUNT = 25;
 
 	private static final long REPLICATION_WAIT_MS = 30_000;
 	private static final long REPLICATION_POLL_INTERVAL_MS = 200;
@@ -97,8 +103,7 @@ public class ReplicationTest {
 	public void additionalWritesContinueReplicating() throws Exception {
 		ZuliaWorkPool client = nodeExtension.getGrpcClient();
 
-		int extra = 25;
-		for (int i = DOC_COUNT; i < DOC_COUNT + extra; i++) {
+		for (int i = DOC_COUNT; i < DOC_COUNT + EXTRA_DOC_COUNT; i++) {
 			Document doc = new Document();
 			doc.put("id", String.valueOf(i));
 			doc.put("title", "extra " + i);
@@ -110,7 +115,7 @@ public class ReplicationTest {
 
 		client.optimizeIndex(INDEX);
 
-		int expected = DOC_COUNT + extra;
+		int expected = DOC_COUNT + EXTRA_DOC_COUNT;
 		long replicaHits = waitForReplicaCount(expected);
 		Assertions.assertEquals(expected, replicaHits, "replica did not catch up after additional writes");
 	}
@@ -149,6 +154,28 @@ public class ReplicationTest {
 		Assertions.assertTrue(primaryBody.contains("\"shardNumber\":0"), "expected shard 0 in response: " + primaryBody);
 		Assertions.assertTrue(primaryBody.contains("lastAttemptedGeneration"), "expected lastAttemptedGeneration in response: " + primaryBody);
 		Assertions.assertTrue(primaryBody.contains("\"replicas\""), "expected replicas array: " + primaryBody);
+	}
+
+	@Test
+	@Order(8)
+	public void searchAllThenFetchReadsFromReplica() throws Exception {
+		Search search = new Search(INDEX).setAmount(20).setPrimaryReplicaSettings(PrimaryReplicaSettings.REPLICA_ONLY);
+		AtomicInteger found = new AtomicInteger();
+		FetchHitsResult fetchHitsResult = nodeExtension.getGrpcClient().searchAllThenFetch(search, 10, result -> {
+			Assertions.assertEquals(result.getUniqueId(), result.getDocument().getString("id"));
+			found.incrementAndGet();
+			return true;
+		});
+		Assertions.assertTrue(fetchHitsResult.missing().isEmpty());
+		Assertions.assertEquals(DOC_COUNT + EXTRA_DOC_COUNT, found.get());
+	}
+
+	@Test
+	@Order(9)
+	public void batchFetchGroupReadsFromReplica() throws Exception {
+		BatchFetchGroupBuilder group = new BatchFetchGroupBuilder(INDEX, List.of("1", "42")).setPrimaryReplicaSettings(PrimaryReplicaSettings.REPLICA_ONLY);
+		List<FetchResult> results = nodeExtension.getGrpcClient().batchFetch(new BatchFetch().addFetchGroup(group)).getFetchResults();
+		Assertions.assertEquals(List.of(1, 42), results.stream().map(result -> result.getDocument().getInteger("seq")).toList());
 	}
 
 	private long countHits(PrimaryReplicaSettings setting) throws Exception {

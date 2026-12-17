@@ -26,20 +26,26 @@ public abstract class ServerRequestHandler<S, Q> {
 			responseObserver.onCompleted();
 		}
 		catch (Throwable e) {
-			Metadata metadata = new Metadata();
-			String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-			metadata.put(MetaKeys.ERROR_KEY, truncate(message));
-			Status status = Status.UNKNOWN;
-			if (e instanceof IllegalArgumentException) {
-				status = Status.INVALID_ARGUMENT;
-			}
-			if (e instanceof ShardOfflineException) {
-				status = Status.UNAVAILABLE;
-			}
-
-			responseObserver.onError(new StatusException(status, metadata));
+			responseObserver.onError(toStatusException(e));
 			onError(e);
 		}
+	}
+
+	/**
+	 * Wraps an error so the client receives its message, which gRPC otherwise drops.
+	 */
+	static StatusException toStatusException(Throwable e) {
+		Metadata metadata = new Metadata();
+		String message = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+		metadata.put(MetaKeys.ERROR_KEY, truncate(message));
+		Status status = Status.UNKNOWN;
+		if (e instanceof IllegalArgumentException) {
+			status = Status.INVALID_ARGUMENT;
+		}
+		if (e instanceof ShardOfflineException) {
+			status = Status.UNAVAILABLE;
+		}
+		return new StatusException(status, metadata);
 	}
 
 	private static String truncate(String message) {

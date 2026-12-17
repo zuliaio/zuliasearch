@@ -1,7 +1,7 @@
 package io.zulia.server.index.federator;
 
-import io.zulia.message.ZuliaBase;
 import io.zulia.message.ZuliaBase.Node;
+import io.zulia.message.ZuliaBase.PrimaryReplicaSettings;
 import io.zulia.message.ZuliaQuery.FetchType;
 import io.zulia.message.ZuliaServiceOuterClass.BatchFetchGroup;
 import io.zulia.message.ZuliaServiceOuterClass.BatchFetchRequest;
@@ -10,8 +10,8 @@ import io.zulia.message.ZuliaServiceOuterClass.FetchResponse;
 import io.zulia.message.ZuliaServiceOuterClass.InternalBatchFetchRequest;
 import io.zulia.message.ZuliaServiceOuterClass.InternalShardBatchFetchRequest;
 import io.zulia.server.connection.client.InternalClient;
-import io.zulia.server.index.PrimaryReplicaSelector;
 import io.zulia.server.index.NodeRequestBase;
+import io.zulia.server.index.PrimaryReplicaSelector;
 import io.zulia.server.index.ZuliaIndex;
 import io.zulia.util.ShardUtil;
 
@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.function.Function;
 
 public class BatchFetchRequestFederator extends NodeRequestBase<InternalBatchFetchRequest, List<FetchResponse>> {
 
@@ -75,9 +76,6 @@ public class BatchFetchRequestFederator extends NodeRequestBase<InternalBatchFet
 			return List.of();
 		}
 
-		ZuliaBase.PrimaryReplicaSettings primaryReplicaSettings = !fetchRequests.isEmpty() ? fetchRequests.getFirst().getPrimaryReplicaSettings()
-				: ZuliaBase.PrimaryReplicaSettings.PRIMARY_ONLY;
-
 		List<Node> nodesAvailable = new ArrayList<>();
 		nodesAvailable.add(thisNode);
 		nodesAvailable.addAll(otherNodesActive);
@@ -88,14 +86,16 @@ public class BatchFetchRequestFederator extends NodeRequestBase<InternalBatchFet
 		}
 		Map<ShardKey, List<String>> shardGroups = new LinkedHashMap<>();
 
-		Map<String, PrimaryReplicaSelector> selectorCache = new HashMap<>();
+		record SelectorKey(String indexName, PrimaryReplicaSettings primaryReplicaSettings) {
+		}
+		Map<SelectorKey, PrimaryReplicaSelector> selectorCache = new HashMap<>();
+		Function<SelectorKey, PrimaryReplicaSelector> createSelector = key -> new PrimaryReplicaSelector(key.primaryReplicaSettings(), nodesAvailable,
+				indexCache.get(key.indexName()).getIndexShardMapping());
 
 		for (FetchRequest fetchRequest : fetchRequests) {
 			String indexName = fetchRequest.getIndexName();
-			PrimaryReplicaSelector selector = selectorCache.computeIfAbsent(indexName, name -> {
-				ZuliaIndex index = indexCache.get(name);
-				return new PrimaryReplicaSelector(primaryReplicaSettings, nodesAvailable, index.getIndexShardMapping());
-			});
+			PrimaryReplicaSelector selector = selectorCache.computeIfAbsent(new SelectorKey(indexName, fetchRequest.getPrimaryReplicaSettings()),
+					createSelector);
 			Node targetNode = selector.getNodeForUniqueId(fetchRequest.getUniqueId());
 			int shardNumber = ShardUtil.findShardForUniqueId(fetchRequest.getUniqueId(), indexCache.get(indexName).getNumberOfShards());
 			ShardKey key = new ShardKey(targetNode, indexName, shardNumber, fetchRequest.getResultFetchType(), fetchRequest.getDocumentFieldsList(),
@@ -106,10 +106,7 @@ public class BatchFetchRequestFederator extends NodeRequestBase<InternalBatchFet
 
 		for (BatchFetchGroup group : batchFetchGroups) {
 			String indexName = group.getIndexName();
-			PrimaryReplicaSelector selector = selectorCache.computeIfAbsent(indexName, name -> {
-				ZuliaIndex index = indexCache.get(name);
-				return new PrimaryReplicaSelector(primaryReplicaSettings, nodesAvailable, index.getIndexShardMapping());
-			});
+			PrimaryReplicaSelector selector = selectorCache.computeIfAbsent(new SelectorKey(indexName, group.getPrimaryReplicaSettings()), createSelector);
 			for (String uniqueId : group.getUniqueIdList()) {
 				Node targetNode = selector.getNodeForUniqueId(uniqueId);
 				int shardNumber = ShardUtil.findShardForUniqueId(uniqueId, indexCache.get(indexName).getNumberOfShards());

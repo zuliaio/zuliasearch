@@ -26,6 +26,7 @@ public class BatchFetch extends SimpleCommand<BatchFetchRequest, BatchFetchResul
 
 	private final List<Fetch> fetchList;
 	private final List<BatchFetchGroupBuilder> groupList;
+	private boolean bufferResults;
 
 	public BatchFetch() {
 		this.fetchList = new ArrayList<>();
@@ -62,6 +63,14 @@ public class BatchFetch extends SimpleCommand<BatchFetchRequest, BatchFetchResul
 		return this;
 	}
 
+	/**
+	 * Reads all the results into memory before the call returns, so the pool can also retry a failure partway through them.
+	 */
+	public BatchFetch setBufferResults(boolean bufferResults) {
+		this.bufferResults = bufferResults;
+		return this;
+	}
+
 	@Override
 	public BatchFetchRequest getRequest() {
 		BatchFetchRequest.Builder batchFetchRequestBuilder = BatchFetchRequest.newBuilder();
@@ -79,6 +88,15 @@ public class BatchFetch extends SimpleCommand<BatchFetchRequest, BatchFetchResul
 		ZuliaServiceBlockingStub service = zuliaConnection.getService();
 
 		Iterator<FetchResponse> batchFetchResponse = service.batchFetch(getRequest());
+
+		if (bufferResults) {
+			List<FetchResponse> fetchResponses = new ArrayList<>();
+			batchFetchResponse.forEachRemaining(fetchResponses::add);
+			return new BatchFetchResult(fetchResponses.iterator());
+		}
+
+		// waits for the first response so the pool can retry a failure at the start
+		batchFetchResponse.hasNext();
 
 		return new BatchFetchResult(batchFetchResponse);
 	}

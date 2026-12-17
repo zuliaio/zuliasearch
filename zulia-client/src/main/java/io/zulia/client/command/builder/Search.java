@@ -19,7 +19,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 
-public class Search extends SimpleCommand<QueryRequest, SearchResult> implements MultiIndexRoutableCommand {
+public class Search extends SimpleCommand<QueryRequest, SearchResult> implements MultiIndexRoutableCommand, DocumentOptions {
 
 	private final QueryRequest.Builder queryRequest = QueryRequest.newBuilder();
 	private final ZuliaQuery.FacetRequest.Builder facetRequest = ZuliaQuery.FacetRequest.newBuilder();
@@ -124,8 +124,15 @@ public class Search extends SimpleCommand<QueryRequest, SearchResult> implements
 		return queryRequest.getDocumentMaskedFieldsList();
 	}
 
+	@Override
 	public Search addDocumentMaskedField(String documentMaskedField) {
 		queryRequest.addDocumentMaskedFields(documentMaskedField);
+		return this;
+	}
+
+	@Override
+	public Search addDocumentMaskedFields(Collection<String> documentMaskedFields) {
+		queryRequest.addAllDocumentMaskedFields(documentMaskedFields);
 		return this;
 	}
 
@@ -133,6 +140,7 @@ public class Search extends SimpleCommand<QueryRequest, SearchResult> implements
 		return queryRequest.getDocumentFieldsList();
 	}
 
+	@Override
 	public Search addDocumentField(String documentField) {
 		queryRequest.addDocumentFields(documentField);
 		return this;
@@ -140,6 +148,12 @@ public class Search extends SimpleCommand<QueryRequest, SearchResult> implements
 
 	public Search addDocumentFields(String... documentFields) {
 		queryRequest.addAllDocumentFields(List.of(documentFields));
+		return this;
+	}
+
+	@Override
+	public Search addDocumentFields(Collection<String> documentFields) {
+		queryRequest.addAllDocumentFields(documentFields);
 		return this;
 	}
 
@@ -161,6 +175,7 @@ public class Search extends SimpleCommand<QueryRequest, SearchResult> implements
 		return queryRequest.getResultFetchType();
 	}
 
+	@Override
 	public Search setResultFetchType(FetchType resultFetchType) {
 		queryRequest.setResultFetchType(resultFetchType);
 		return this;
@@ -200,6 +215,7 @@ public class Search extends SimpleCommand<QueryRequest, SearchResult> implements
 		return queryRequest.getPrimaryReplicaSettings();
 	}
 
+	@Override
 	public Search setPrimaryReplicaSettings(PrimaryReplicaSettings primaryReplicaSettings) {
 		queryRequest.setPrimaryReplicaSettings(primaryReplicaSettings);
 		return this;
@@ -283,6 +299,7 @@ public class Search extends SimpleCommand<QueryRequest, SearchResult> implements
 		return queryRequest.getSearchLabel();
 	}
 
+	@Override
 	public Search setRealtime(boolean realtime) {
 		queryRequest.setRealtime(realtime);
 		return this;

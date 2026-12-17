@@ -183,6 +183,7 @@ message BatchFetchGroup {
     bool realtime = 6;
     FetchType associatedFetchType = 7;
     string filename = 8;
+    PrimaryReplicaSettings primaryReplicaSettings = 9;
 }
 
 message BatchFetchRequest {
