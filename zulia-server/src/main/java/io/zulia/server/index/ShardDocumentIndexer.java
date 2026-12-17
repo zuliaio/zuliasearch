@@ -433,8 +433,8 @@ public class ShardDocumentIndexer {
 
 			String facetName = fa.getFacetName();
 
-			Set<FacetLabel> facetFieldsForField = new TreeSet<>();
-			facetFieldToFacetLabels.put(facetName, facetFieldsForField);
+			// two fields can facet into one facet name, so the labels of both are kept
+			Set<FacetLabel> facetFieldsForField = facetFieldToFacetLabels.computeIfAbsent(facetName, _ -> new TreeSet<>());
 			if (fa.getHierarchical()) {
 
 				if (FieldTypeUtil.isDateFieldType(fc.getFieldType())) {

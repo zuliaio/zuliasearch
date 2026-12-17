@@ -17,6 +17,7 @@ import io.zulia.util.pool.WorkPool;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream;
 import org.bson.Document;
+import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -107,6 +108,22 @@ public class ZuliaCmdUtil {
 		}
 	}
 
+	/**
+	 * The unique id of a dumped record, from the id field or else from "id". A numeric id is used as its text.
+	 */
+	public static String recordId(Document document, String idField) {
+		String field = idField != null && document.get(idField) != null ? idField : "id";
+		return switch (document.get(field)) {
+			case null -> throw new IllegalArgumentException("No id for record: " + document.toJson());
+			case String text -> text;
+			case Number number -> number.toString();
+			case ObjectId objectId -> objectId.toHexString();
+			case Object other -> throw new IllegalArgumentException(
+					"The id field <" + field + "> holds a value of type <" + other.getClass().getSimpleName() + ">, expected text or a number, in record: "
+							+ document.toJson());
+		};
+	}
+
 	public static void index(String inputDir, String recordsFilename, String idField, String index, ZuliaWorkPool workPool, AtomicInteger count,
 			Integer threads, AssociatedFilesHandling associatedFilesHandling, boolean gzip) throws Exception {
 		try (TaskExecutor threadPool = WorkPool.nativePool(threads)) {
@@ -118,19 +135,7 @@ public class ZuliaCmdUtil {
 					threadPool.executeAsync((Callable<Void>) () -> {
 						try {
 							Document document = Document.parse(record);
-							String id = null;
-							if (idField != null) {
-								id = document.getString(idField);
-							}
-							if (id == null) {
-								// fall through to just "id"
-								id = document.getString("id");
-							}
-
-							if (id == null) {
-								// if still null, throw exception
-								throw new RuntimeException("No id for record: " + document.toJson());
-							}
+							String id = recordId(document, idField);
 
 							document.put("indexTime", new Date());
 

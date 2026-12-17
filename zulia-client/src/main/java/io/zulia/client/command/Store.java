@@ -126,6 +126,9 @@ public class Store extends SimpleCommand<StoreRequest, StoreResult> implements S
 		if (associatedDocuments != null) {
 			storeRequestBuilder.addAllAssociatedDocument(associatedDocuments);
 		}
+		if (externalDocuments != null) {
+			storeRequestBuilder.addAllExternalDocument(externalDocuments);
+		}
 
 		if (clearExistingAssociated != null) {
 			storeRequestBuilder.setClearExistingAssociated(clearExistingAssociated);
