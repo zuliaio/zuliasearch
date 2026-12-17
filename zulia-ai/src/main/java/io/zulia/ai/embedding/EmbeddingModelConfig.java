@@ -1,10 +1,12 @@
 package io.zulia.ai.embedding;
 
 import java.util.EnumSet;
+import java.util.Objects;
 import java.util.Set;
 
 public record EmbeddingModelConfig(String modelUrl, int dimensions, String queryPrefix, String passagePrefix, Integer truncateDimensions,
-		boolean includeTokenTypes, String poolingMode, int maxTokens, Set<ModelPrecision> precisions) {
+								   boolean includeTokenTypes, String poolingMode, int maxTokens, Set<ModelPrecision> precisions,
+                                   SubBatchLimits subBatchLimits) {
 
 	public EmbeddingModelConfig {
 		if (precisions == null || precisions.isEmpty()) {
@@ -39,6 +41,7 @@ public record EmbeddingModelConfig(String modelUrl, int dimensions, String query
 		private String poolingMode;
 		private int maxTokens = DEFAULT_MAX_TOKENS;
 		private Set<ModelPrecision> precisions = EnumSet.of(ModelPrecision.FP32);
+		private SubBatchLimits subBatchLimits;
 
 		private Builder(String modelUrl, int dimensions) {
 			this.modelUrl = modelUrl;
@@ -78,9 +81,18 @@ public record EmbeddingModelConfig(String modelUrl, int dimensions, String query
 			return this;
 		}
 
+		/**
+		 * Default sub-batch limits for this model's batch embeds. When unset the model uses {@link SubBatchLimits#CPU} or
+		 * {@link SubBatchLimits#GPU} for the device it loads on.
+		 */
+		public Builder subBatchLimits(SubBatchLimits subBatchLimits) {
+			this.subBatchLimits = Objects.requireNonNull(subBatchLimits, "Sub-batch limits must not be null for model " + modelUrl);
+			return this;
+		}
+
 		public EmbeddingModelConfig build() {
 			return new EmbeddingModelConfig(modelUrl, dimensions, queryPrefix, passagePrefix, truncateDimensions, includeTokenTypes, poolingMode, maxTokens,
-					precisions);
+					precisions, subBatchLimits);
 		}
 	}
 }

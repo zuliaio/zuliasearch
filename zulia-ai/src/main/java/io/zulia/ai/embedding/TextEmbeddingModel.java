@@ -13,7 +13,9 @@ import ai.djl.translate.TranslateException;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 public class TextEmbeddingModel implements AutoCloseable {
 
@@ -21,10 +23,17 @@ public class TextEmbeddingModel implements AutoCloseable {
 
 	private final ZooModel<String, float[]> model;
 	private final EmbeddingModelConfig config;
+	private final SubBatchLimits defaultSubBatchLimits;
 
 	private TextEmbeddingModel(ZooModel<String, float[]> model, EmbeddingModelConfig config) {
 		this.model = model;
 		this.config = config;
+		if (config.subBatchLimits() != null) {
+			this.defaultSubBatchLimits = config.subBatchLimits();
+		}
+		else {
+			this.defaultSubBatchLimits = model.getNDManager().getDevice().isGpu() ? SubBatchLimits.GPU : SubBatchLimits.CPU;
+		}
 	}
 
 	public static TextEmbeddingModel load(KnownEmbeddingModel knownModel) throws ModelNotFoundException, MalformedModelException, IOException {
@@ -107,30 +116,61 @@ public class TextEmbeddingModel implements AutoCloseable {
 		return embed(config.passagePrefix() + text);
 	}
 
+	/**
+	 * Embeds the texts in sub-batches capped by {@link #getDefaultSubBatchLimits()}.
+	 */
 	public List<float[]> batchEmbed(List<String> texts) throws TranslateException {
+		return batchEmbed(texts, defaultSubBatchLimits);
+	}
+
+	/**
+	 * Embeds the texts in length order and returns the vectors in the caller's order. A batch is padded to its longest
+	 * input, so length sorted sub-batches skip most of the padding a mixed length batch would compute.
+	 */
+	public List<float[]> batchEmbed(List<String> texts, SubBatchLimits limits) throws TranslateException {
+		Objects.requireNonNull(limits, "Sub-batch limits must not be null");
+		int[] order = SubBatchLimits.lengthOrder(texts);
+		float[][] results = new float[texts.size()][];
 		try (Predictor<String, float[]> predictor = model.newPredictor()) {
-			List<float[]> results = predictor.batchPredict(texts);
-			if (config.truncateDimensions() != null) {
-				return results.stream().map(this::truncate).toList();
+			int start = 0;
+			while (start < order.length) {
+				int end = limits.subBatchEnd(texts, order, start);
+				List<String> subBatch = new ArrayList<>(end - start);
+				for (int k = start; k < end; k++) {
+					subBatch.add(texts.get(order[k]));
+				}
+				List<float[]> embedded = predictor.batchPredict(subBatch);
+				for (int k = start; k < end; k++) {
+					results[order[k]] = truncate(embedded.get(k - start));
+				}
+				start = end;
 			}
-			return results;
 		}
+		return Arrays.asList(results);
 	}
 
 	public List<float[]> batchEmbedQuery(List<String> texts) throws TranslateException {
-		List<String> prefixed = new ArrayList<>(texts.size());
-		for (String text : texts) {
-			prefixed.add(config.queryPrefix() + text);
-		}
-		return batchEmbed(prefixed);
+		return batchEmbedQuery(texts, defaultSubBatchLimits);
+	}
+
+	public List<float[]> batchEmbedQuery(List<String> texts, SubBatchLimits limits) throws TranslateException {
+		return batchEmbed(prefixed(config.queryPrefix(), texts), limits);
 	}
 
 	public List<float[]> batchEmbedPassage(List<String> texts) throws TranslateException {
+		return batchEmbedPassage(texts, defaultSubBatchLimits);
+	}
+
+	public List<float[]> batchEmbedPassage(List<String> texts, SubBatchLimits limits) throws TranslateException {
+		return batchEmbed(prefixed(config.passagePrefix(), texts), limits);
+	}
+
+	private static List<String> prefixed(String prefix, List<String> texts) {
 		List<String> prefixed = new ArrayList<>(texts.size());
 		for (String text : texts) {
-			prefixed.add(config.passagePrefix() + text);
+			prefixed.add(prefix + text);
 		}
-		return batchEmbed(prefixed);
+		return prefixed;
 	}
 
 	public Predictor<String, float[]> newPredictor() {
@@ -139,6 +179,13 @@ public class TextEmbeddingModel implements AutoCloseable {
 
 	public int getDimensions() {
 		return config.outputDimensions();
+	}
+
+	/**
+	 * The config's sub-batch limits when set, otherwise the default for the device the model loaded on.
+	 */
+	public SubBatchLimits getDefaultSubBatchLimits() {
+		return defaultSubBatchLimits;
 	}
 
 	public EmbeddingModelConfig getConfig() {
