@@ -120,9 +120,9 @@ public class TestHelper {
 			i++;
 
 			ZuliaNode zuliaNode = new ZuliaNode(zuliaConfig, NODE_SERVICE);
-			zuliaNode.start(startRest);
-
+			// listed before it starts, so a node that fails part way is still stopped and gives up its ports
 			ZULIA_NODES.add(zuliaNode);
+			zuliaNode.start(startRest);
 		}
 		LOG.info("Started {} Nodes", ZULIA_NODES.size());
 

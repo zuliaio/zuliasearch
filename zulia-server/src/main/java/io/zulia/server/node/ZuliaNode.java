@@ -3,6 +3,7 @@ package io.zulia.server.node;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.annotation.Bean;
 import io.micronaut.runtime.Micronaut;
+import io.micronaut.runtime.server.EmbeddedServer;
 import io.zulia.server.config.NodeService;
 import io.zulia.server.config.ZuliaConfig;
 import io.zulia.server.connection.server.ZuliaServiceServer;
@@ -139,7 +140,8 @@ public class ZuliaNode {
 		catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 		}
-		this.micronautService.stop();
+		// stopping only the context returns before the port is closed, and a node started on that port right away fails
+		this.micronautService.getBean(EmbeddedServer.class).stop();
 	}
 
 	public ZuliaIndexManager getIndexManager() {
