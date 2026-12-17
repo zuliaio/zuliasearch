@@ -2,6 +2,7 @@ package io.zulia.server.test.node;
 
 import io.grpc.StatusRuntimeException;
 import io.zulia.DefaultAnalyzers;
+import io.zulia.client.command.BatchDelete;
 import io.zulia.client.command.builder.ScoredQuery;
 import io.zulia.client.command.builder.Search;
 import io.zulia.client.config.ClientIndexConfig;
@@ -14,6 +15,8 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.RegisterExtension;
+
+import java.util.List;
 
 /** Errors reach the client with their status and reason, even when the reason is long. */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -64,6 +67,14 @@ public class ErrorReportingTest {
 		Exception e = Assertions.assertThrows(Exception.class, () -> nodeExtension.getClient().getIndexConfig(indexName));
 		Assertions.assertFalse(e instanceof StatusRuntimeException, "the server reason must arrive instead of a transport failure: " + e);
 		Assertions.assertTrue(e.getMessage().contains("truncated from"), e.getMessage());
+	}
+
+	@Test
+	@Order(5)
+	public void batchDeleteErrorKeepsItsReason() {
+		BatchDelete batchDelete = new BatchDelete().addDeleteDocumentsFromUniqueIds(List.of("1"), "missingIndex");
+		Exception e = Assertions.assertThrows(Exception.class, () -> nodeExtension.getClient().batchDelete(batchDelete));
+		Assertions.assertTrue(e.getMessage().contains("Index <missingIndex> does not exist"), e.getMessage());
 	}
 
 	private static void search(String query) throws Exception {

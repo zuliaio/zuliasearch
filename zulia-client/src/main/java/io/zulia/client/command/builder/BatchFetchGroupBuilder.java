@@ -1,5 +1,6 @@
 package io.zulia.client.command.builder;
 
+import io.zulia.message.ZuliaBase.PrimaryReplicaSettings;
 import io.zulia.message.ZuliaQuery.FetchType;
 import io.zulia.message.ZuliaServiceOuterClass.BatchFetchGroup;
 
@@ -18,12 +19,14 @@ public class BatchFetchGroupBuilder implements DocumentOptions {
 	private Set<String> documentFields = Collections.emptySet();
 	private Set<String> documentMaskedFields = Collections.emptySet();
 	private boolean realtime;
+	private PrimaryReplicaSettings primaryReplicaSettings = PrimaryReplicaSettings.PRIMARY_ONLY;
 
 	public BatchFetchGroupBuilder(String indexName, Collection<String> uniqueIds) {
 		this.indexName = indexName;
 		this.uniqueIds = new LinkedHashSet<>(uniqueIds);
 	}
 
+	@Override
 	public BatchFetchGroupBuilder setResultFetchType(FetchType resultFetchType) {
 		this.resultFetchType = resultFetchType;
 		return this;
@@ -81,6 +84,12 @@ public class BatchFetchGroupBuilder implements DocumentOptions {
 		return this;
 	}
 
+	@Override
+	public BatchFetchGroupBuilder setPrimaryReplicaSettings(PrimaryReplicaSettings primaryReplicaSettings) {
+		this.primaryReplicaSettings = primaryReplicaSettings;
+		return this;
+	}
+
 	public BatchFetchGroup build() {
 		BatchFetchGroup.Builder builder = BatchFetchGroup.newBuilder();
 		builder.setIndexName(indexName);
@@ -91,6 +100,7 @@ public class BatchFetchGroupBuilder implements DocumentOptions {
 		builder.addAllDocumentFields(documentFields);
 		builder.addAllDocumentMaskedFields(documentMaskedFields);
 		builder.setRealtime(realtime);
+		builder.setPrimaryReplicaSettings(primaryReplicaSettings);
 		return builder.build();
 	}
 }

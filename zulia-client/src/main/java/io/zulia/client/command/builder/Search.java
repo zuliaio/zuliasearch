@@ -175,6 +175,7 @@ public class Search extends SimpleCommand<QueryRequest, SearchResult> implements
 		return queryRequest.getResultFetchType();
 	}
 
+	@Override
 	public Search setResultFetchType(FetchType resultFetchType) {
 		queryRequest.setResultFetchType(resultFetchType);
 		return this;
@@ -214,6 +215,7 @@ public class Search extends SimpleCommand<QueryRequest, SearchResult> implements
 		return queryRequest.getPrimaryReplicaSettings();
 	}
 
+	@Override
 	public Search setPrimaryReplicaSettings(PrimaryReplicaSettings primaryReplicaSettings) {
 		queryRequest.setPrimaryReplicaSettings(primaryReplicaSettings);
 		return this;

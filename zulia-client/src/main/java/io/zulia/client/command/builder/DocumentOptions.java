@@ -1,11 +1,16 @@
 package io.zulia.client.command.builder;
 
+import io.zulia.message.ZuliaBase.PrimaryReplicaSettings;
+import io.zulia.message.ZuliaQuery.FetchType;
+
 import java.util.Collection;
 
 /**
- * Settings for how documents are returned, shared by searches and fetches so the same field rules can be applied to either
+ * Settings for how documents are returned, shared by searches and fetches.
  */
 public interface DocumentOptions {
+
+	DocumentOptions setResultFetchType(FetchType resultFetchType);
 
 	DocumentOptions addDocumentField(String documentField);
 
@@ -16,5 +21,7 @@ public interface DocumentOptions {
 	DocumentOptions addDocumentMaskedFields(Collection<String> documentMaskedFields);
 
 	DocumentOptions setRealtime(boolean realtime);
+
+	DocumentOptions setPrimaryReplicaSettings(PrimaryReplicaSettings primaryReplicaSettings);
 
 }

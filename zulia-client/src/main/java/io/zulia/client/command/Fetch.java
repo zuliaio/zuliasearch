@@ -58,6 +58,7 @@ public class Fetch extends SimpleCommand<FetchRequest, FetchResult> implements S
 		return resultFetchType;
 	}
 
+	@Override
 	public Fetch setResultFetchType(FetchType resultFetchType) {
 		this.resultFetchType = resultFetchType;
 		return this;
@@ -115,6 +116,7 @@ public class Fetch extends SimpleCommand<FetchRequest, FetchResult> implements S
 		return primaryReplicaSettings;
 	}
 
+	@Override
 	public Fetch setPrimaryReplicaSettings(PrimaryReplicaSettings primaryReplicaSettings) {
 		this.primaryReplicaSettings = primaryReplicaSettings;
 		return this;

@@ -111,6 +111,14 @@ public class FetchResult extends Result {
 		return associatedResults.size();
 	}
 
+	/**
+	 * True for any stored record, even one with only metadata. Always false when only associated documents are fetched.
+	 */
+	public boolean isFound() {
+		// the empty result for a missing record has no timestamp
+		return fetchResponse.getResultDocument().getTimestamp() > 0;
+	}
+
 	public boolean hasResultDocument() {
 		return fetchResponse.hasResultDocument() && !fetchResponse.getResultDocument().getDocument().isEmpty();
 	}

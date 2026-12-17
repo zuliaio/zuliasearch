@@ -11,8 +11,10 @@ import io.zulia.client.command.builder.Sort;
 import io.zulia.client.config.ClientIndexConfig;
 import io.zulia.client.pool.ZuliaWorkPool;
 import io.zulia.client.result.CompleteResult;
+import io.zulia.client.result.FetchHitsResult;
 import io.zulia.doc.ResultDocBuilder;
 import io.zulia.fields.FieldConfigBuilder;
+import io.zulia.message.ZuliaBase.PrimaryReplicaSettings;
 import io.zulia.message.ZuliaQuery.FetchType;
 import io.zulia.message.ZuliaQuery.ScoredResult;
 import io.zulia.server.test.node.shared.NodeExtension;
@@ -74,14 +76,13 @@ public class SearchThenFetchTest {
 			List<CompleteResult> expected = new ArrayList<>();
 			nodeExtension.getClient().searchAllAsCompleteResult(search, expected::add);
 			Assertions.assertEquals(DOCS, expected.size());
-			search.clearLastResult();
 
 			// twice, because the search has to be usable again afterwards
 			for (int run = 0; run < 2; run++) {
 				List<CompleteResult> results = new ArrayList<>();
-				List<ScoredResult> missing = nodeExtension.getClient().searchAllThenFetch(search, BATCH, results::add);
+				FetchHitsResult fetchHitsResult = nodeExtension.getClient().searchAllThenFetch(search, BATCH, results::add);
 
-				Assertions.assertTrue(missing.isEmpty());
+				Assertions.assertEquals(new FetchHitsResult(List.of(), List.of(), false), fetchHitsResult);
 				Assertions.assertEquals(DOCS, results.size());
 				for (int i = 0; i < DOCS; i++) {
 					CompleteResult result = results.get(i);
@@ -100,62 +101,141 @@ public class SearchThenFetchTest {
 	@Test
 	@Order(3)
 	public void usesDocumentFieldsOfTheSearch() throws Exception {
-		nodeExtension.getClient().searchAllThenFetch(byYear().addDocumentField("year"), result -> {
-			Assertions.assertEquals(Set.of("year"), result.getDocument().keySet());
-			return true;
-		});
-		nodeExtension.getClient().searchAllThenFetch(byYear().addDocumentMaskedField("title"), result -> {
-			Assertions.assertEquals(Set.of("year", "source"), result.getDocument().keySet());
-			return true;
-		});
+		assertDocumentsHaveOnly(Set.of("year"), byYear().addDocumentField("year"));
+		assertDocumentsHaveOnly(Set.of("year", "source"), byYear().addDocumentMaskedField("title"));
+	}
+
+	private static void assertDocumentsHaveOnly(Set<String> fields, Search search) throws Exception {
+		List<CompleteResult> results = new ArrayList<>();
+		Assertions.assertTrue(nodeExtension.getClient().searchAllThenFetch(search, results::add).missing().isEmpty());
+		Assertions.assertEquals(DOCS, results.size());
+		for (CompleteResult result : results) {
+			Assertions.assertEquals(fields, result.getDocument().keySet());
+		}
 	}
 
 	@Test
 	@Order(4)
 	public void stopsWhenTheHandlerReturnsFalse() throws Exception {
 		List<String> handled = new ArrayList<>();
-		nodeExtension.getClient().searchAllThenFetch(byYear(), BATCH, result -> {
+		FetchHitsResult fetchHitsResult = nodeExtension.getClient().searchAllThenFetch(byYear(), BATCH, result -> {
 			handled.add(result.getUniqueId());
 			return handled.size() < BATCH + 5;
 		});
 		Assertions.assertEquals(BATCH + 5, handled.size());
+		Assertions.assertTrue(fetchHitsResult.stopped());
 	}
 
 	@Test
 	@Order(5)
-	public void rejectsSearchesThatNeedTheDocument() {
+	public void rejectsUnsupportedSearches() {
 		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
 		Assertions.assertThrows(IllegalArgumentException.class,
 				() -> zuliaWorkPool.searchAllThenFetch(byScore().addHighlight(new Highlight("title")), _ -> true));
 		Assertions.assertThrows(IllegalArgumentException.class,
-				() -> zuliaWorkPool.searchAllThenFetch(byScore().setResultFetchType(FetchType.META), _ -> true));
+				() -> zuliaWorkPool.searchAllThenFetch(byScore().setResultFetchType(FetchType.NONE), _ -> true));
 	}
 
 	@Test
 	@Order(6)
+	public void startSkipsHitsOnlyOnce() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
+		List<String> all = new ArrayList<>();
+		zuliaWorkPool.searchAllAsScoredResult(byYear(), hit -> all.add(key(hit)));
+		List<String> expected = all.subList(10, DOCS);
+
+		Search search = byYear().setStart(10);
+		List<String> searched = new ArrayList<>();
+		zuliaWorkPool.searchAllAsScoredResult(search, hit -> searched.add(key(hit)));
+		Assertions.assertEquals(expected, searched);
+		Assertions.assertEquals(10, search.getStart());
+
+		List<String> fetched = new ArrayList<>();
+		zuliaWorkPool.searchAllThenFetch(search, BATCH, result -> fetched.add(key(result)));
+		Assertions.assertEquals(expected, fetched);
+		Assertions.assertEquals(10, search.getStart());
+	}
+
+	@Test
+	@Order(7)
+	public void fetchUsesThePrimaryReplicaSettings() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
+		List<ScoredResult> hits = zuliaWorkPool.search(byYear()).getResults();
+
+		// the indexes have no replicas, so a fetch that asks for one has to fail
+		Exception exception = Assertions.assertThrows(Exception.class,
+				() -> zuliaWorkPool.fetchHits(new FetchHits(hits).setPrimaryReplicaSettings(PrimaryReplicaSettings.REPLICA_ONLY), _ -> true));
+		Assertions.assertTrue(exception.getMessage().contains("is offline for <REPLICA_ONLY>"), exception.getMessage());
+
+		List<CompleteResult> results = new ArrayList<>();
+		zuliaWorkPool.fetchHits(new FetchHits(hits).setPrimaryReplicaSettings(PrimaryReplicaSettings.PRIMARY_IF_AVAILABLE), results::add);
+		Assertions.assertEquals(hits.size(), results.size());
+	}
+
+	@Test
+	@Order(8)
+	public void recordWithOnlyMetadataIsNotMissing() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
+		zuliaWorkPool.store(new Store("metadataOnly", INDEX_A, ResultDocBuilder.newBuilder().setMetadata(new Document("owner", "library"))));
+
+		for (FetchType fetchType : List.of(FetchType.FULL, FetchType.META, FetchType.ALL)) {
+			List<CompleteResult> results = new ArrayList<>();
+			Search search = new Search(INDEX_A).addQuery(new ScoredQuery("zuliaId:metadataOnly")).setAmount(PAGE).setRealtime(true)
+					.setResultFetchType(fetchType);
+			Assertions.assertTrue(zuliaWorkPool.searchAllThenFetch(search, results::add).missing().isEmpty());
+			Assertions.assertEquals(1, results.size());
+			Assertions.assertTrue(results.getFirst().getDocument().isEmpty());
+			Assertions.assertEquals(FetchType.FULL.equals(fetchType) ? null : "library", results.getFirst().getMetadata().getString("owner"));
+		}
+	}
+
+	@Test
+	@Order(9)
 	public void deletedDocumentsAreReportedAsMissing() throws Exception {
 		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
 
 		List<ScoredResult> hits = new ArrayList<>();
 		zuliaWorkPool.searchAllAsScoredResult(byYear().setResultFetchType(FetchType.NONE), hits::add);
 
-		// the first, one in the middle of a batch and the last
 		List<ScoredResult> deleted = List.of(hits.getFirst(), hits.get(BATCH + 10), hits.getLast());
 		for (ScoredResult hit : deleted) {
 			zuliaWorkPool.delete(new DeleteFull(hit.getUniqueId(), hit.getIndexName()));
 		}
 
 		List<CompleteResult> results = new ArrayList<>();
-		List<ScoredResult> missing = zuliaWorkPool.fetchHits(new FetchHits(hits).setBatchSize(BATCH).setRealtime(true), results::add);
+		FetchHitsResult fetchHitsResult = zuliaWorkPool.fetchHits(new FetchHits(hits).setBatchSize(BATCH).setRealtime(true), results::add);
 
-		Assertions.assertEquals(deleted, missing);
+		Assertions.assertEquals(new FetchHitsResult(deleted, List.of(), false), fetchHitsResult);
+		Assertions.assertEquals(deleted,
+				zuliaWorkPool.fetchHits(new FetchHits(hits).setResultFetchType(FetchType.META).setRealtime(true), _ -> true).missing());
 		hits.removeAll(deleted);
-		Assertions.assertEquals(hits.stream().map(SearchThenFetchTest::key).toList(),
-				results.stream().map(result -> result.getIndexName() + ":" + result.getUniqueId()).toList());
+		Assertions.assertEquals(hits.stream().map(SearchThenFetchTest::key).toList(), results.stream().map(SearchThenFetchTest::key).toList());
+	}
+
+	@Test
+	@Order(10)
+	public void updatedDocumentsAreReportedAsChanged() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
+		List<ScoredResult> hits = zuliaWorkPool.search(byYear()).getResults();
+
+		ScoredResult updated = hits.get(3);
+		Document document = new Document("title", "ordinary").append("year", 1990);
+		zuliaWorkPool.store(new Store(updated.getUniqueId(), updated.getIndexName(), ResultDocBuilder.from(document)));
+
+		List<CompleteResult> results = new ArrayList<>();
+		FetchHitsResult fetchHitsResult = zuliaWorkPool.fetchHits(new FetchHits(hits).setRealtime(true), results::add);
+
+		Assertions.assertEquals(new FetchHitsResult(List.of(), List.of(updated), false), fetchHitsResult);
+		Assertions.assertEquals("ordinary", results.get(3).getDocument().getString("title"));
+		Assertions.assertTrue(results.get(3).getTimestamp() > updated.getTimestamp());
 	}
 
 	private static String key(ScoredResult hit) {
 		return hit.getIndexName() + ":" + hit.getUniqueId();
+	}
+
+	private static String key(CompleteResult result) {
+		return result.getIndexName() + ":" + result.getUniqueId();
 	}
 
 	private static Search byScore() {

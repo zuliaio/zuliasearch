@@ -3,10 +3,10 @@ package io.zulia.server.test.node;
 import io.zulia.DefaultAnalyzers;
 import io.zulia.client.command.BatchDelete;
 import io.zulia.client.command.BatchFetch;
-import io.zulia.client.command.DeleteFull;
-import io.zulia.client.command.FetchAllAssociated;
 import io.zulia.client.command.DeleteFromIndex;
+import io.zulia.client.command.DeleteFull;
 import io.zulia.client.command.Fetch;
+import io.zulia.client.command.FetchAllAssociated;
 import io.zulia.client.command.Store;
 import io.zulia.client.command.builder.BatchDeleteGroupBuilder;
 import io.zulia.client.command.builder.BatchFetchGroupBuilder;
@@ -24,6 +24,8 @@ import io.zulia.client.result.SearchResult;
 import io.zulia.doc.AssociatedBuilder;
 import io.zulia.doc.ResultDocBuilder;
 import io.zulia.fields.FieldConfigBuilder;
+import io.zulia.message.ZuliaBase.PrimaryReplicaSettings;
+import io.zulia.message.ZuliaQuery.FetchType;
 import io.zulia.server.test.node.shared.NodeExtension;
 import org.bson.Document;
 import org.junit.jupiter.api.Assertions;
@@ -33,9 +35,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
-import io.zulia.message.ZuliaQuery.FetchType;
-
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 public class GeneralFeaturesTest {
@@ -193,6 +196,37 @@ public class GeneralFeaturesTest {
 
 	@Test
 	@Order(5)
+	public void batchFetchUsesThePrimaryReplicaSettingsOfEachEntry() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
+
+		BatchFetch available = new BatchFetch().addFetchGroup(group(PrimaryReplicaSettings.PRIMARY_IF_AVAILABLE))
+				.addFetches(List.of(fetch(PrimaryReplicaSettings.PRIMARY_ONLY)));
+		List<FetchResult> results = zuliaWorkPool.batchFetch(available).getFetchResults();
+		Assertions.assertEquals(3, results.size());
+		Assertions.assertTrue(results.stream().allMatch(FetchResult::hasResultDocument));
+
+		// the index has no replicas, so an entry that asks for one has to fail
+		List<BatchFetch> needReplica = List.of(new BatchFetch().addFetchGroup(group(PrimaryReplicaSettings.REPLICA_ONLY)),
+				new BatchFetch().addFetchGroup(group(PrimaryReplicaSettings.PRIMARY_ONLY)).addFetchGroup(group(PrimaryReplicaSettings.REPLICA_ONLY)),
+				new BatchFetch().addFetches(List.of(fetch(PrimaryReplicaSettings.PRIMARY_ONLY))).addFetchGroup(group(PrimaryReplicaSettings.REPLICA_ONLY)),
+				new BatchFetch().addFetches(List.of(fetch(PrimaryReplicaSettings.PRIMARY_ONLY), fetch(PrimaryReplicaSettings.REPLICA_ONLY))));
+		for (int i = 0; i < needReplica.size(); i++) {
+			BatchFetch batchFetch = needReplica.get(i);
+			Exception exception = Assertions.assertThrows(Exception.class, () -> zuliaWorkPool.batchFetch(batchFetch), "batch " + i);
+			Assertions.assertTrue(exception.getMessage().contains("is offline for <REPLICA_ONLY>"), "batch " + i + ": " + exception.getMessage());
+		}
+	}
+
+	private static BatchFetchGroupBuilder group(PrimaryReplicaSettings primaryReplicaSettings) {
+		return new BatchFetchGroupBuilder(INDEX_NAME, List.of("1", "2")).setRealtime(true).setPrimaryReplicaSettings(primaryReplicaSettings);
+	}
+
+	private static Fetch fetch(PrimaryReplicaSettings primaryReplicaSettings) {
+		return new Fetch("3", INDEX_NAME).setRealtime(true).setPrimaryReplicaSettings(primaryReplicaSettings);
+	}
+
+	@Test
+	@Order(6)
 	public void batchFetchGroupTest() throws Exception {
 		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
 
@@ -325,7 +359,56 @@ public class GeneralFeaturesTest {
 	}
 
 	@Test
-	@Order(6)
+	@Order(7)
+	public void fetchTellsStoredRecordsFromMissingRecords() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
+
+		zuliaWorkPool.store(new Store("metadataOnly", INDEX_NAME, ResultDocBuilder.newBuilder().setMetadata(new Document("owner", "library"))));
+		indexRecord(50, "Deleted Record", "temp", "article", 1.0);
+		zuliaWorkPool.delete(new DeleteFromIndex("50", INDEX_NAME));
+
+		List<String> uniqueIds = List.of("1", "metadataOnly", "50", "neverStored");
+
+		try {
+			for (FetchType fetchType : List.of(FetchType.FULL, FetchType.META, FetchType.ALL)) {
+				List<Fetch> fetches = uniqueIds.stream().map(id -> new Fetch(id, INDEX_NAME).setResultFetchType(fetchType).setRealtime(true)).toList();
+
+				List<FetchResult> singleResults = new ArrayList<>();
+				for (Fetch fetch : fetches) {
+					singleResults.add(zuliaWorkPool.fetch(fetch));
+				}
+				assertOnlyStoredRecordsAreFound("single " + fetchType, fetchType, singleResults);
+
+				BatchFetch fetchBatch = new BatchFetch().addFetches(fetches);
+				assertOnlyStoredRecordsAreFound("batch " + fetchType, fetchType, zuliaWorkPool.batchFetch(fetchBatch).getFetchResults());
+
+				BatchFetch groupBatch = new BatchFetch().addFetchGroup(
+						new BatchFetchGroupBuilder(INDEX_NAME, uniqueIds).setResultFetchType(fetchType).setRealtime(true));
+				assertOnlyStoredRecordsAreFound("group " + fetchType, fetchType, zuliaWorkPool.batchFetch(groupBatch).getFetchResults());
+			}
+		}
+		finally {
+			// the tests that follow count the records
+			zuliaWorkPool.delete(new DeleteFromIndex("metadataOnly", INDEX_NAME));
+		}
+	}
+
+	private static void assertOnlyStoredRecordsAreFound(String message, FetchType fetchType, List<FetchResult> fetchResults) {
+		Map<String, Boolean> foundById = fetchResults.stream().collect(Collectors.toMap(FetchResult::getUniqueId, FetchResult::isFound));
+		Assertions.assertEquals(Map.of("1", true, "metadataOnly", true, "50", false, "neverStored", false), foundById, message);
+
+		for (FetchResult fetchResult : fetchResults) {
+			boolean documentExpected = "1".equals(fetchResult.getUniqueId()) && !FetchType.META.equals(fetchType);
+			Assertions.assertEquals(documentExpected, fetchResult.hasResultDocument(), message + " " + fetchResult.getUniqueId());
+
+			if ("metadataOnly".equals(fetchResult.getUniqueId()) && !FetchType.FULL.equals(fetchType)) {
+				Assertions.assertEquals("library", fetchResult.getMeta().getString("owner"), message);
+			}
+		}
+	}
+
+	@Test
+	@Order(8)
 	public void batchDeleteTest() throws Exception {
 		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
 
@@ -492,7 +575,7 @@ public class GeneralFeaturesTest {
 	}
 
 	@Test
-	@Order(7)
+	@Order(9)
 	public void clearIndexTest() throws Exception {
 		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
 
@@ -514,7 +597,7 @@ public class GeneralFeaturesTest {
 	}
 
 	@Test
-	@Order(8)
+	@Order(10)
 	public void optimizeAndReindexTest() throws Exception {
 		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
 
@@ -545,7 +628,7 @@ public class GeneralFeaturesTest {
 	}
 
 	@Test
-	@Order(9)
+	@Order(11)
 	public void conditionalFacetsTest() throws Exception {
 		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
 
@@ -600,13 +683,13 @@ public class GeneralFeaturesTest {
 	}
 
 	@Test
-	@Order(10)
+	@Order(12)
 	public void restart() throws Exception {
 		nodeExtension.restartNodes();
 	}
 
 	@Test
-	@Order(11)
+	@Order(13)
 	public void confirm() throws Exception {
 		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
 

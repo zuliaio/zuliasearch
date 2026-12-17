@@ -1,6 +1,7 @@
 package io.zulia.client.command.builder;
 
 import io.zulia.client.command.BatchFetch;
+import io.zulia.message.ZuliaBase.PrimaryReplicaSettings;
 import io.zulia.message.ZuliaQuery.FetchType;
 import io.zulia.message.ZuliaQuery.ScoredResult;
 
@@ -20,6 +21,7 @@ public class FetchHits implements DocumentOptions {
 	private FetchType resultFetchType = FetchType.FULL;
 	private int batchSize = DEFAULT_BATCH_SIZE;
 	private boolean realtime;
+	private PrimaryReplicaSettings primaryReplicaSettings = PrimaryReplicaSettings.PRIMARY_ONLY;
 
 	public FetchHits(Collection<ScoredResult> hits) {
 		this.hits = List.copyOf(hits);
@@ -33,23 +35,18 @@ public class FetchHits implements DocumentOptions {
 		return batchSize;
 	}
 
-	/**
-	 * @param batchSize - number of documents to load with each request
-	 */
 	public FetchHits setBatchSize(int batchSize) {
 		if (batchSize <= 0) {
-			throw new IllegalArgumentException("Batch size must be greater than 0");
+			throw new IllegalArgumentException("Batch size must be greater than 0 but was <" + batchSize + ">");
 		}
 		this.batchSize = batchSize;
 		return this;
 	}
 
-	/**
-	 * @param resultFetchType - FULL or ALL, because a hit without a document is treated as missing
-	 */
+	@Override
 	public FetchHits setResultFetchType(FetchType resultFetchType) {
-		if (!FetchType.FULL.equals(resultFetchType) && !FetchType.ALL.equals(resultFetchType)) {
-			throw new IllegalArgumentException("Fetching hits requires a fetch type of FULL or ALL but was <" + resultFetchType + ">");
+		if (FetchType.NONE.equals(resultFetchType)) {
+			throw new IllegalArgumentException("Fetching hits requires a fetch type of FULL, META or ALL but was <" + resultFetchType + ">");
 		}
 		this.resultFetchType = resultFetchType;
 		return this;
@@ -85,9 +82,14 @@ public class FetchHits implements DocumentOptions {
 		return this;
 	}
 
+	@Override
+	public FetchHits setPrimaryReplicaSettings(PrimaryReplicaSettings primaryReplicaSettings) {
+		this.primaryReplicaSettings = primaryReplicaSettings;
+		return this;
+	}
+
 	/**
-	 * Creates the request for one batch of the hits. Each hit is fetched from the index it was found in, so hits from a search on several indexes or on
-	 * an alias for several indexes can be mixed.
+	 * Each hit is fetched from the index it was found in, so a batch can mix hits from several indexes.
 	 */
 	public BatchFetch createBatchFetch(List<ScoredResult> batch) {
 		Map<String, List<String>> indexNameToUniqueIds = new LinkedHashMap<>();
@@ -98,7 +100,7 @@ public class FetchHits implements DocumentOptions {
 		BatchFetch batchFetch = new BatchFetch();
 		indexNameToUniqueIds.forEach((indexName, uniqueIds) -> batchFetch.addFetchGroup(
 				new BatchFetchGroupBuilder(indexName, uniqueIds).setResultFetchType(resultFetchType).addDocumentFields(documentFields)
-						.addDocumentMaskedFields(documentMaskedFields).setRealtime(realtime)));
+						.addDocumentMaskedFields(documentMaskedFields).setRealtime(realtime).setPrimaryReplicaSettings(primaryReplicaSettings)));
 		return batchFetch;
 	}
 }
