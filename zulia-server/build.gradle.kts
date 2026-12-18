@@ -48,6 +48,10 @@ tasks.test {
     }
     systemProperty("zulia.test.basePort", providers.systemProperty("zulia.test.basePort").getOrElse("20000"))
     systemProperty("zulia.test.dataPath", providers.systemProperty("zulia.test.dataPath").getOrElse("/tmp/zuliaTest"))
+    // ShippedConfigTest reads the config files that go into the archive, so a change to them must rerun the tests
+    val distDir = layout.projectDirectory.dir("src/dist")
+    inputs.dir(distDir).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("zulia.test.distPath", distDir.asFile.absolutePath)
 }
 
 tasks.register<Test>("soakTest") {
