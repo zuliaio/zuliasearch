@@ -16,9 +16,7 @@ import io.zulia.util.ResultHelper;
 import org.bson.Document;
 
 import java.lang.reflect.Type;
-import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
@@ -39,9 +37,11 @@ public class GsonDocumentMapper<T> {
 
 		@Override
 		public JsonElement serialize(Date src, Type typeOfSrc, JsonSerializationContext context) {
-			String dateString = MONGO_UTC_FORMAT.format(src.toInstant().atZone(ZoneId.of("UTC")).toLocalDateTime());
+			// milliseconds hold every date, the ISO form drops the sign of a year before 1
+			JsonObject millis = new JsonObject();
+			millis.addProperty("$numberLong", Long.toString(src.getTime()));
 			JsonObject jo = new JsonObject();
-			jo.addProperty("$date", dateString);
+			jo.add("$date", millis);
 			return jo;
 		}
 	}
@@ -52,8 +52,8 @@ public class GsonDocumentMapper<T> {
 		public Date deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
 			JsonElement date = json.getAsJsonObject().get("$date");
 			if (date.isJsonObject()) {
-				Instant instant = Instant.ofEpochSecond(date.getAsJsonObject().get("$numberLong").getAsLong());
-				return Date.from(instant);
+				// the driver writes a date outside 1970 to 9999 as epoch milliseconds
+				return new Date(date.getAsJsonObject().get("$numberLong").getAsLong());
 			}
 			else {
 				String dateString = date.getAsString();

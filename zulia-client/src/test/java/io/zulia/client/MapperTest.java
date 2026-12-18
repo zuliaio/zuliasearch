@@ -4,9 +4,13 @@ import io.zulia.fields.Mapper;
 import org.bson.Document;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Set;
 
 public class MapperTest {
@@ -38,6 +42,34 @@ public class MapperTest {
 		Assertions.assertEquals(testObj1a.getField6(), testObj1.getField6());
 		Assertions.assertEquals(testObj1a.isField7(), testObj1.isField7());
 
+	}
+
+	// Document.toJson writes a date outside 1970 to 9999 as epoch milliseconds instead of an ISO string
+	@ParameterizedTest
+	@ValueSource(strings = { "-0043-03-15T12:00:00Z", "0001-01-01T00:00:00Z", "1957-10-04T19:28:34Z", "1969-12-31T23:59:59.999Z", "1970-01-01T00:00:00Z",
+			"1970-01-01T00:00:00.001Z", "2024-02-29T13:45:30.120Z", "9999-12-31T23:59:59.999Z", "+10000-01-01T00:00:00Z" })
+	public void dateRoundTrip(String instant) {
+		Date date = Date.from(Instant.parse(instant));
+		Mapper<TestObj1> mapper = new Mapper<>(TestObj1.class);
+
+		Document doc = mapper.toDocument(new TestObj1("test", 14, List.of(), Set.of(), date, 1L, true));
+		Assertions.assertEquals(date, doc.getDate("field5"));
+
+		TestObj1 mapped = mapper.fromDocument(doc);
+		Assertions.assertEquals(date, mapped.getField5());
+
+		// saving what was read must not move the date
+		Assertions.assertEquals(date, mapper.toDocument(mapped).getDate("field5"));
+	}
+
+	@Test
+	public void nullDateRoundTrip() {
+		Mapper<TestObj1> mapper = new Mapper<>(TestObj1.class);
+		Document doc = mapper.toDocument(new TestObj1("test", 14, List.of(), Set.of(), null, 1L, true));
+		Assertions.assertNull(mapper.fromDocument(doc).getField5());
+
+		doc.put("field5", null);
+		Assertions.assertNull(mapper.fromDocument(doc).getField5());
 	}
 
 }
