@@ -16,6 +16,8 @@ dependencies {
     api(libs.grpc.protobuf)
     api(libs.grpc.stub)
     api(libs.javax.annotation)
+    // declared directly because Maven takes the nearest version and ignores a BOM imported by a dependency
+    api(libs.protobuf.java)
     api(libs.protobuf.java.util)
     api(libs.simplemagic)
 
@@ -69,4 +71,8 @@ tasks.named<ProcessResources>("processResources") {
     from(generateVersion.flatMap { it.outputFile }) {
         into("/") // put version at the root of resources output
     }
+}
+
+tasks.checkPublishedPom {
+    requiredDependencies.add("com.google.protobuf:protobuf-java")
 }
