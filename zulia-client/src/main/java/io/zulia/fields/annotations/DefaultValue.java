@@ -11,7 +11,8 @@ import java.lang.annotation.Target;
 
 /**
  * Index-only default used when the stored path resolves to nothing. The value is parsed against the declared Java
- * field type, with Date as a supported date string such as 1970-01-01.
+ * field type. A Date, Instant or LocalDate takes a supported date string such as 1970-01-01. A BigDecimal takes a
+ * number, which is held as a double because the field is indexed as one.
  */
 @Documented
 @Inherited

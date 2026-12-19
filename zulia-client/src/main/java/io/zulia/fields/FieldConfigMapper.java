@@ -26,13 +26,23 @@ import io.zulia.util.ZuliaDateUtil;
 import java.lang.reflect.Field;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 
 public class FieldConfigMapper<T> {
+
+	// the mapper stores each of these as a date
+	private static final Set<Class<?>> DATE_TYPES = Set.of(Date.class, Instant.class, LocalDate.class);
+
+	// a BigDecimal is stored exact and indexed as a double
+	private static final Set<Class<?>> DOUBLE_TYPES = Set.of(double.class, Double.class, BigDecimal.class);
 
 	private final String prefix;
 	private final Class<T> clazz;
@@ -102,13 +112,13 @@ public class FieldConfigMapper<T> {
 			else if (fieldType.equals(float.class) || fieldType.equals(Float.class)) {
 				fieldConfigBuilder.setFieldType(FieldType.NUMERIC_FLOAT);
 			}
-			else if (fieldType.equals(double.class) || fieldType.equals(Double.class)) {
+			else if (DOUBLE_TYPES.contains(fieldType)) {
 				fieldConfigBuilder.setFieldType(FieldType.NUMERIC_DOUBLE);
 			}
 			else if (fieldType.equals(boolean.class) || fieldType.equals(Boolean.class)) {
 				fieldConfigBuilder.setFieldType(FieldType.BOOL);
 			}
-			else if (fieldType.equals(Date.class)) {
+			else if (DATE_TYPES.contains(fieldType)) {
 				fieldConfigBuilder.setFieldType(FieldType.DATE);
 			}
 
@@ -180,7 +190,7 @@ public class FieldConfigMapper<T> {
 		else if (fieldType.equals(float.class) || fieldType.equals(Float.class)) {
 			builder.setFloatValue(parseNumber(fieldName, fieldType, text, Float::parseFloat));
 		}
-		else if (fieldType.equals(double.class) || fieldType.equals(Double.class)) {
+		else if (DOUBLE_TYPES.contains(fieldType)) {
 			builder.setDoubleValue(parseNumber(fieldName, fieldType, text, Double::parseDouble));
 		}
 		else if (fieldType.equals(boolean.class) || fieldType.equals(Boolean.class)) {
@@ -190,7 +200,7 @@ public class FieldConfigMapper<T> {
 			}
 			builder.setBoolValue(parsed);
 		}
-		else if (fieldType.equals(Date.class)) {
+		else if (DATE_TYPES.contains(fieldType)) {
 			Long epochMilli = ZuliaDateUtil.parseToEpochMilli(text);
 			if (epochMilli == null) {
 				throw unparseableDefault(fieldName, fieldType, text, "supported formats: " + ZuliaDateUtil.SUPPORTED_DATE_STRING_FORMATS);
