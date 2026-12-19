@@ -72,7 +72,3 @@ tasks.named<ProcessResources>("processResources") {
         into("/") // put version at the root of resources output
     }
 }
-
-tasks.checkPublishedPom {
-    requiredDependencies.add("com.google.protobuf:protobuf-java")
-}

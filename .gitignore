@@ -9,3 +9,5 @@ build
 
 
 /.*/worktrees/
+
+release/maven-client-check/target

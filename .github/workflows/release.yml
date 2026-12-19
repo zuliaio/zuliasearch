@@ -10,7 +10,12 @@ permissions:
   contents: write
 
 jobs:
+  # A separate job with its own checkout, so the release job stays a single Gradle run.
+  maven-client:
+    uses: ./.github/workflows/maven-client.yml
+
   release:
+    needs: maven-client
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

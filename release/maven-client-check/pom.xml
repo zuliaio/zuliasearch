@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A Maven project that uses the Zulia modules the way a Maven user would. The Gradle build never reads the POMs it
+  publishes, so a POM that Maven cannot use shows up only here. Run it with ./release/maven-client-check/run.sh
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<groupId>io.zulia.check</groupId>
+	<artifactId>maven-client-check</artifactId>
+	<version>1</version>
+
+	<properties>
+		<!-- run.sh passes the version it just published -->
+		<zulia.version>set-by-run.sh</zulia.version>
+		<maven.compiler.release>25</maven.compiler.release>
+		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+	</properties>
+
+	<dependencies>
+		<!-- the client alone, because that is what most Maven users depend on -->
+		<dependency>
+			<groupId>io.zulia</groupId>
+			<artifactId>zulia-client</artifactId>
+			<version>${zulia.version}</version>
+		</dependency>
+	</dependencies>
+
+	<profiles>
+		<!-- every other module that has dependencies of its own to resolve -->
+		<profile>
+			<id>all-modules</id>
+			<dependencies>
+				<dependency>
+					<groupId>io.zulia</groupId>
+					<artifactId>zulia-ai</artifactId>
+					<version>${zulia.version}</version>
+				</dependency>
+				<dependency>
+					<groupId>io.zulia</groupId>
+					<artifactId>zulia-data</artifactId>
+					<version>${zulia.version}</version>
+				</dependency>
+				<dependency>
+					<groupId>io.zulia</groupId>
+					<artifactId>zulia-server</artifactId>
+					<version>${zulia.version}</version>
+				</dependency>
+				<dependency>
+					<groupId>io.zulia</groupId>
+					<artifactId>zulia-signals</artifactId>
+					<version>${zulia.version}</version>
+				</dependency>
+				<dependency>
+					<groupId>io.zulia</groupId>
+					<artifactId>zulia-testing</artifactId>
+					<version>${zulia.version}</version>
+				</dependency>
+				<dependency>
+					<groupId>io.zulia</groupId>
+					<artifactId>zulia-tools</artifactId>
+					<version>${zulia.version}</version>
+				</dependency>
+				<dependency>
+					<groupId>io.zulia</groupId>
+					<artifactId>zulia-ui-rest</artifactId>
+					<version>${zulia.version}</version>
+				</dependency>
+			</dependencies>
+		</profile>
+	</profiles>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<version>3.16.0</version>
+			</plugin>
+			<plugin>
+				<groupId>org.codehaus.mojo</groupId>
+				<artifactId>exec-maven-plugin</artifactId>
+				<version>3.5.0</version>
+				<executions>
+					<execution>
+						<id>run-check</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>java</goal>
+						</goals>
+						<configuration>
+							<mainClass>io.zulia.check.MavenClientCheck</mainClass>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
+
+</project>

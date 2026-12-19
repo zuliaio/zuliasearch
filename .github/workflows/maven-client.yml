@@ -1,0 +1,32 @@
+name: Maven client check
+
+# Builds a small Maven project against the modules as they would be published.
+# The Gradle build never reads the POMs it publishes, so this is the only check of them.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  maven-client:
+    runs-on: ubuntu-latest
+    steps:
+      # the version comes from the tags
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Publish locally and build a Maven project against it
+        run: ./release/maven-client-check/run.sh

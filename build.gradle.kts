@@ -51,7 +51,10 @@ subprojects {
 
     configure<com.vanniktech.maven.publish.MavenPublishBaseExtension> {
         publishToMavenCentral(automaticRelease = true)
-        signAllPublications()
+        // the Maven client check publishes to a local folder on machines that hold no signing key
+        if (!providers.gradleProperty("skipSigning").isPresent) {
+            signAllPublications()
+        }
 
         pom {
             name.set(project.name)
