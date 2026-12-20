@@ -721,6 +721,8 @@ public class ZuliaIndex {
 
 	public Query getQuery(QueryRequest qr) throws Exception {
 
+		FacetRequestValidator.validate(qr.getFacetRequest(), indexConfig, indexName);
+
 		List<BooleanClause> clauses = new ArrayList<>();
 
 		List<ZuliaQuery.Query> queryList = qr.getQueryList();

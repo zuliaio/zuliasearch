@@ -527,10 +527,6 @@ public class ShardReader implements AutoCloseable {
 			ZuliaQuery.Facet facetField = countRequest.getFacetField();
 			String label = facetField.getLabel();
 
-			if (!indexConfig.existingFacet(label)) {
-				throw new IllegalArgumentException(label + " is not defined as a facetable field");
-			}
-
 			ZuliaQuery.FacetGroup.Builder facetGroup;
 
 			int numOfFacets = getFacetCount(countRequest.getShardFacets(), countRequest.getMaxFacets());
@@ -552,10 +548,6 @@ public class ShardReader implements AutoCloseable {
 			if (!label.isEmpty()) {
 
 				int numOfFacets = getFacetCount(statRequest.getShardFacets(), statRequest.getMaxFacets());
-
-				if (!indexConfig.existingFacet(label)) {
-					throw new IllegalArgumentException(label + " is not defined as a facetable field");
-				}
 
 				String[] path = getPathForFacetField(facetField);
 				List<ZuliaQuery.FacetStatsInternal> topChildren = aggregationHandler.getTopChildren(statRequest.getNumericField(), numOfFacets, label, path);

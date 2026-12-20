@@ -38,6 +38,10 @@ public class ServerIndexConfig {
 		return serverIndexConfigData.existingFacet(facet);
 	}
 
+	public boolean isHierarchicalFacet(String facet) {
+		return serverIndexConfigData.isHierarchicalFacet(facet);
+	}
+
 	public AnalyzerSettings getAnalyzerSettingsByName(String textAnalyzerName) {
 		return serverIndexConfigData.getAnalyzerSettingsByName(textAnalyzerName);
 	}

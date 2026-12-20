@@ -40,6 +40,7 @@ public class ServerIndexConfigData {
 	private final Map<String, IndexFieldInfo> indexFieldMapping;
 	private final Map<String, SortFieldInfo> sortFieldMapping;
 	private final Map<String, AnalyzerSettings> analyzerMap;
+	// facet name to whether it is hierarchical
 	private final Map<String, Boolean> facetAsMap;
 	private final List<QueryRequest> warmingSearches;
 	private final Map<String, Set<String>> fieldMappingToFields;
@@ -135,7 +136,8 @@ public class ServerIndexConfigData {
 
 			for (FacetAs facetAs : fc.getFacetAsList()) {
 				String facetName = facetAs.getFacetName();
-				facetAsMap.put(facetName, true);
+				// two fields can share a facet name, and one hierarchical field makes the facet hierarchical
+				facetAsMap.merge(facetName, facetAs.getHierarchical(), Boolean::logicalOr);
 				if (facetAs.getStoreInOwnGroup()) {
 					individualFacets.add(facetName);
 				}
@@ -285,6 +287,10 @@ public class ServerIndexConfigData {
 
 	public boolean existingFacet(String facet) {
 		return facetAsMap.containsKey(facet);
+	}
+
+	public boolean isHierarchicalFacet(String facet) {
+		return facetAsMap.getOrDefault(facet, false);
 	}
 
 	public AnalyzerSettings getAnalyzerSettingsByName(String textAnalyzerName) {
