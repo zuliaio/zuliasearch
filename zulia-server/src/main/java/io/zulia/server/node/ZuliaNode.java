@@ -1,6 +1,5 @@
 package io.zulia.server.node;
 
-import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.annotation.Bean;
 import io.micronaut.runtime.Micronaut;
 import io.micronaut.runtime.server.EmbeddedServer;
@@ -29,8 +28,11 @@ public class ZuliaNode {
 	private final Timer membershipTimer;
 	private final NodeService nodeService;
 	private final ZuliaConfig zuliaConfig;
-	private ApplicationContext micronautService;
-	private volatile boolean started;
+	// start and shutdown take turns, so a shutdown waits for a start in progress and then stops all of it
+	private final Object lifecycleLock = new Object();
+	private volatile EmbeddedServer restServer;
+	// true from the moment a start begins until a shutdown ends, guarded by lifecycleLock
+	private boolean stopOnExit;
 
 	public ZuliaNode(ZuliaConfig zuliaConfig, NodeService nodeService) throws Exception {
 
@@ -43,8 +45,10 @@ public class ZuliaNode {
 		membershipTimer = new Timer();
 
 		Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-			if (started) {
-				shutdown();
+			synchronized (lifecycleLock) {
+				if (stopOnExit) {
+					shutdown();
+				}
 			}
 		}));
 
@@ -64,6 +68,20 @@ public class ZuliaNode {
 	}
 
 	public void start(boolean startREST) throws Exception {
+		synchronized (lifecycleLock) {
+			// set first, so a node that is still starting or that failed to start is also stopped when the JVM exits
+			stopOnExit = true;
+			startService();
+		}
+		if (startREST) {
+			// Outside the lock. Micronaut exits the JVM itself when its start fails, and the shutdown hook
+			// would then wait for a lock held by the thread that waits for the hook.
+			startMicronautServer();
+		}
+		LOG.info("{}:{} started", zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
+	}
+
+	private void startService() throws Exception {
 		LOG.info("{}:{} starting", zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
 		MembershipTask membershipTask = new MembershipTask(zuliaConfig, nodeService) {
 
@@ -91,23 +109,30 @@ public class ZuliaNode {
 		// indexes are loaded and the service port is listening, now advertise to the cluster
 		membershipTask.startAdvertising();
 		membershipTask.run();
-		if (startREST) {
-			Map<String, Object> properties = Map.of("micronaut.server.host", zuliaConfig.getServerAddress(), "micronaut.server.port",
-					zuliaConfig.getRestPort());
-			micronautService = Micronaut.build((String) null).mainClass(ZuliaRESTService.class).properties(properties).singletons(this).start();
-		}
-		LOG.info("{}:{} started", zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
+	}
 
-		started = true;
+	private void startMicronautServer() {
+		Map<String, Object> properties = Map.of("micronaut.server.host", zuliaConfig.getServerAddress(), "micronaut.server.port",
+				zuliaConfig.getRestPort());
+		// looked up while the context runs, since Micronaut's own shutdown hook can close the context before this node stops
+		restServer = Micronaut.build((String) null).mainClass(ZuliaRESTService.class).properties(properties).singletons(this).start()
+				.getBean(EmbeddedServer.class);
 	}
 
 	public void shutdown() {
+		synchronized (lifecycleLock) {
+			stop();
+			stopOnExit = false;
+		}
+	}
+
+	private void stop() {
 		LOG.info("{}:{} stopping", zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
 		membershipTimer.cancel();
 		nodeService.removeHeartbeat(zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
 		zuliaServiceServer.shutdown();
 		indexManager.shutdown();
-		if (micronautService != null) {
+		if (restServer != null) {
 			try {
 				// Stop on a separate thread to preserve the context classloader, but wait for it to finish:
 				// until Micronaut actually stops, the REST port stays bound, and a fast restart on the same
@@ -129,8 +154,6 @@ public class ZuliaNode {
 		}
 
 		LOG.info("{}:{} stopped", zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
-
-		started = false;
 	}
 
 	private void stopMicronautServer() {
@@ -141,7 +164,7 @@ public class ZuliaNode {
 			Thread.currentThread().interrupt();
 		}
 		// stopping only the context returns before the port is closed, and a node started on that port right away fails
-		this.micronautService.getBean(EmbeddedServer.class).stop();
+		restServer.stop();
 	}
 
 	public ZuliaIndexManager getIndexManager() {
