@@ -9,7 +9,8 @@ paths:
       - Associated
       summary: List all associated documents
       description: "Returns metadata for all associated documents in the index, optionally\
-        \ filtered by a query"
+        \ filtered by exact field values given as JSON, such as {\"filename\":\"readme.txt\"\
+        }"
       operationId: getAllAssociatedForIndex
       parameters:
       - name: indexName
