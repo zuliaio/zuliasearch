@@ -3,6 +3,7 @@ package io.zulia.server.test.node;
 import com.google.protobuf.InvalidProtocolBufferException;
 import io.zulia.DefaultAnalyzers;
 import io.zulia.ZuliaRESTConstants;
+import io.zulia.client.command.DeleteAssociated;
 import io.zulia.client.command.Store;
 import io.zulia.client.config.ClientIndexConfig;
 import io.zulia.client.pool.ZuliaWorkPool;
@@ -44,6 +45,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -327,6 +329,30 @@ public class RestTest {
 		Assertions.assertEquals(1, associatedMetadataDTOs.getFirst().meta().size());
 		Assertions.assertEquals("aValue", associatedMetadataDTOs.getFirst().meta().getString("aKey"));
 
+	}
+
+	@Test
+	@Order(6)
+	public void associatedFilterTakesExactValuesOnly() throws Exception {
+		ZuliaRESTClient restClient = restNodeExtension.getRESTClient();
+		restClient.storeAssociated("index1", "789", "exact.txt", new Document("year", 2024).append("tags", List.of("a", "b")), new byte[] { 1 });
+
+		for (Document exact : List.of(new Document("metadata.year", 2024), new Document("metadata.tags", "a"),
+				new Document("filename", "exact.txt").append("metadata.year", 2024))) {
+			Assertions.assertEquals(List.of("exact.txt"),
+					restClient.fetchAssociatedForIndex("index1", exact).stream().map(AssociatedMetadataDTO::filename).toList(), exact.toJson());
+		}
+		Assertions.assertEquals(List.of(), restClient.fetchAssociatedForIndex("index1", new Document("metadata.year", 1999)));
+
+		List<String> refused = List.of("{\"$where\": \"true\"}", "{\"$or\": [{\"filename\": \"exact.txt\"}]}", "{\"filename\": {\"$ne\": \"\"}}",
+				"{\"filename\": {\"$regex\": \".*\"}}", "{\"filename\": {\"$regex\": \".*\", \"$options\": \"\"}}", "{\"filename\": /.*/}");
+		Assertions.assertAll(refused.stream().map(filter -> () -> {
+			HttpResponse<String> response = get("/associated/index1/all?q=" + URLEncoder.encode(filter, StandardCharsets.UTF_8));
+			Assertions.assertEquals(400, response.statusCode(), filter + " answered " + response.body());
+			Assertions.assertTrue(response.body().contains("exact value"), response.body());
+		}));
+
+		restNodeExtension.getGrpcClient().delete(new DeleteAssociated("789", "index1", "exact.txt"));
 	}
 
 	@Test
