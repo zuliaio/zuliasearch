@@ -4,6 +4,7 @@ import io.zulia.client.config.ZuliaPoolConfig;
 import io.zulia.client.pool.ZuliaWorkPool;
 import io.zulia.client.rest.ZuliaRESTClient;
 import io.zulia.message.ZuliaBase;
+import io.zulia.message.ZuliaServiceOuterClass.GetNodesRequest;
 import io.zulia.server.cmd.zuliad.ZuliaDConfig;
 import io.zulia.server.config.ZuliaConfig;
 import io.zulia.server.config.cluster.MongoNodeService;
@@ -11,6 +12,7 @@ import io.zulia.server.config.cluster.MongoServer;
 import io.zulia.server.node.ZuliaNode;
 import io.zulia.server.test.mongo.MongoTestLauncher;
 import io.zulia.server.util.MongoProvider;
+import io.zulia.util.NodeKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,12 +20,15 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class TestHelper {
@@ -31,6 +36,7 @@ public class TestHelper {
 	private static final String TEST_CLUSTER_NAME = "zuliaTest";
 	private static final int BASE_PORT = Integer.getInteger("zulia.test.basePort", 20000);
 	private static final String DATA_PATH = System.getProperty("zulia.test.dataPath", "/tmp/zuliaTest");
+	private static final Duration MEMBERSHIP_TIMEOUT = Duration.ofSeconds(30);
 	private static final Pattern MONGO_URL_PATTERN = Pattern.compile("([^:]+)://([^:]+):(\\d+)");
 	private static final MongoNodeService NODE_SERVICE;
 	private static final List<ZuliaNode> ZULIA_NODES = new ArrayList<>();
@@ -124,8 +130,26 @@ public class TestHelper {
 			ZULIA_NODES.add(zuliaNode);
 			zuliaNode.start(startRest);
 		}
+		waitForNodesToSeeEachOther();
 		LOG.info("Started {} Nodes", ZULIA_NODES.size());
 
+	}
+
+	// A node routes only to the nodes it knows to be active, and it learns of one that started after it on its next
+	// membership pass, up to a second later.
+	private static void waitForNodesToSeeEachOther() throws Exception {
+		Set<NodeKey> started = ZULIA_NODES.stream().map(zuliaNode -> NodeKey.of(ZuliaNode.nodeFromConfig(zuliaNode.getZuliaConfig())))
+				.collect(Collectors.toSet());
+		for (ZuliaNode zuliaNode : ZULIA_NODES) {
+			String node = zuliaNode.getZuliaConfig().getServerAddress() + ":" + zuliaNode.getZuliaConfig().getServicePort();
+			Await.until("node " + node + " to see the active nodes " + started, MEMBERSHIP_TIMEOUT, () -> activeNodes(zuliaNode).equals(started));
+		}
+	}
+
+	// the node itself and the nodes it routes to
+	private static Set<NodeKey> activeNodes(ZuliaNode zuliaNode) throws Exception {
+		return zuliaNode.getIndexManager().getNodes(GetNodesRequest.newBuilder().setActiveOnly(true).build()).getNodeList().stream().map(NodeKey::of)
+				.collect(Collectors.toSet());
 	}
 
 	/**
