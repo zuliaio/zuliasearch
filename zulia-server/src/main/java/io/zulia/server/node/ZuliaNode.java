@@ -129,7 +129,7 @@ public class ZuliaNode {
 	private void stop() {
 		LOG.info("{}:{} stopping", zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
 		membershipTimer.cancel();
-		nodeService.removeHeartbeat(zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
+		removeHeartbeat();
 		zuliaServiceServer.shutdown();
 		indexManager.shutdown();
 		if (restServer != null) {
@@ -154,6 +154,16 @@ public class ZuliaNode {
 		}
 
 		LOG.info("{}:{} stopped", zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
+	}
+
+	private void removeHeartbeat() {
+		try {
+			nodeService.removeHeartbeat(zuliaConfig.getServerAddress(), zuliaConfig.getServicePort());
+		}
+		catch (Exception e) {
+			// Only a courtesy to the other nodes, which drop this one once its heartbeat is old. The indexes must still commit.
+			LOG.error("Failed to remove the heartbeat of {}:{}, continuing to stop", zuliaConfig.getServerAddress(), zuliaConfig.getServicePort(), e);
+		}
 	}
 
 	private void stopMicronautServer() {
