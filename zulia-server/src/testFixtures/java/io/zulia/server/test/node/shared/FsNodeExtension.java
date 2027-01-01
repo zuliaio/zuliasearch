@@ -80,7 +80,6 @@ public class FsNodeExtension implements BeforeAllCallback, AfterAllCallback {
 		deleteNodeDir();
 		Files.createDirectories(Path.of(dataPath));
 		startNode();
-		Thread.sleep(2000);
 
 		ZuliaPoolConfig zuliaPoolConfig = new ZuliaPoolConfig();
 		zuliaPoolConfig.addNode(ZuliaBase.Node.newBuilder().setServerAddress("localhost").setServicePort(servicePort).setRestPort(restPort).build());
@@ -100,9 +99,7 @@ public class FsNodeExtension implements BeforeAllCallback, AfterAllCallback {
 
 	public void restartNode() throws Exception {
 		zuliaNode.shutdown();
-		Thread.sleep(2000);
 		startNode();
-		Thread.sleep(2000);
 	}
 
 	private void startNode() throws Exception {

@@ -7,6 +7,7 @@ import com.mongodb.MongoClientSettings;
 import org.bson.BsonBinaryReader;
 import org.bson.BsonBinaryWriter;
 import org.bson.Document;
+import org.bson.Float32BinaryVector;
 import org.bson.codecs.DecoderContext;
 import org.bson.codecs.DocumentCodec;
 import org.bson.codecs.EncoderContext;
@@ -270,7 +271,14 @@ public class ZuliaUtil {
 		return toDoubleArray((Collection<? extends Number>) collection);
 	}
 
+	/**
+	 * Reads a vector stored as a list of numbers or as a BSON float32 binary vector.
+	 */
 	public static float[] getFloatArray(Document document, String fieldName, float[] defaultValue) {
+		if (document.get(fieldName) instanceof Float32BinaryVector binary) {
+			// getData returns the backing array, and the list form returns a fresh one
+			return binary.getData().clone();
+		}
 		List<Number> vector = document.getList(fieldName, Number.class);
 		if (vector == null) {
 			return defaultValue;
@@ -278,7 +286,18 @@ public class ZuliaUtil {
 		return toFloatArray(vector);
 	}
 
+	/**
+	 * Reads a vector stored as a list of numbers or as a BSON float32 binary vector.
+	 */
 	public static double[] getDoubleArray(Document document, String fieldName, double[] defaultValue) {
+		if (document.get(fieldName) instanceof Float32BinaryVector binary) {
+			float[] floats = binary.getData();
+			double[] doubles = new double[floats.length];
+			for (int i = 0; i < floats.length; i++) {
+				doubles[i] = floats[i];
+			}
+			return doubles;
+		}
 		List<Number> vector = document.getList(fieldName, Number.class);
 		if (vector == null) {
 			return defaultValue;

@@ -75,6 +75,7 @@ import io.zulia.util.pool.TaskExecutor;
 import io.zulia.util.pool.WorkPool;
 import org.apache.lucene.search.Query;
 import org.bson.Document;
+import org.bson.Float32BinaryVector;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -537,8 +538,36 @@ public class ZuliaIndexManager {
 			boolean realtime) throws Exception {
 		ZuliaQuery.MoreLikeThisParams mltParams = q.getMoreLikeThisParams();
 		validateMoreLikeThisParams(mltParams, queriedIndexes, sourceIndexes);
-		Map<String, Document> sourceDocs = fetchSourceDocs(mltParams, sourceIndexes, realtime);
+		Map<String, MoreLikeThisSourceDocument> sourceDocs = fetchSourceDocs(mltParams, sourceIndexes, realtime);
 		return rewriteMoreLikeThisQuery(q, queriedIndexes, sourceIndexes, sourceDocs);
+	}
+
+	/**
+	 * A more-like-this source document with the config of the index it came from. A request names index fields, and that
+	 * config gives the stored field each one is read from.
+	 */
+	private record MoreLikeThisSourceDocument(Document document, ServerIndexConfig indexConfig) {
+
+		Object storedValue(String indexFieldName) {
+			IndexFieldInfo info = indexConfig.getIndexFieldInfo(indexFieldName);
+			if (info == null) {
+				throw new IllegalArgumentException(
+						"More-like-this field <" + indexFieldName + "> does not exist in source index <" + indexConfig.getIndexName() + ">");
+			}
+			return DocumentHelper.getValueFromMongoDocument(document, info.getStoredFieldName());
+		}
+
+		/**
+		 * The vector the field indexes for this document, or null when it indexes none. A value a vector field rejects, such
+		 * as several vectors under one path, has no indexed vector.
+		 */
+		float[] storedVector(String indexFieldName) {
+			return switch (storedValue(indexFieldName)) {
+				case Float32BinaryVector binary -> binary.getData();
+				case List<?> numbers when numbers.stream().allMatch(Number.class::isInstance) -> ZuliaUtil.toFloatArrayUnchecked(numbers);
+				case null, default -> null;
+			};
+		}
 	}
 
 	/**
@@ -546,9 +575,9 @@ public class ZuliaIndexManager {
 	 * document ids not yet resolved by a higher-priority index, so the first source index that has a document wins. Document ids
 	 * not found in any source index are simply absent from the result (the rewrite reports them).
 	 */
-	private Map<String, Document> fetchSourceDocs(ZuliaQuery.MoreLikeThisParams mltParams, Map<String, ZuliaIndex> sourceIndexes, boolean realtime)
-			throws Exception {
-		Map<String, Document> sourceDocs = new HashMap<>();
+	private Map<String, MoreLikeThisSourceDocument> fetchSourceDocs(ZuliaQuery.MoreLikeThisParams mltParams, Map<String, ZuliaIndex> sourceIndexes,
+			boolean realtime) throws Exception {
+		Map<String, MoreLikeThisSourceDocument> sourceDocs = new HashMap<>();
 		if (mltParams.getDocumentIdCount() == 0) {
 			return sourceDocs;
 		}
@@ -556,10 +585,12 @@ public class ZuliaIndexManager {
 		Set<String> remaining = new LinkedHashSet<>(mltParams.getDocumentIdList());
 		BatchFetchRequestFederator federator = new BatchFetchRequestFederator(thisNode, currentOtherNodesActive, pool, internalClient, sourceIndexes);
 
-		for (String indexName : sourceIndexes.keySet()) {
+		for (Map.Entry<String, ZuliaIndex> sourceIndex : sourceIndexes.entrySet()) {
 			if (remaining.isEmpty()) {
 				break;
 			}
+			String indexName = sourceIndex.getKey();
+			ServerIndexConfig indexConfig = sourceIndex.getValue().getIndexConfig();
 			BatchFetchRequest.Builder batchBuilder = BatchFetchRequest.newBuilder();
 			for (String docId : remaining) {
 				batchBuilder.addFetchRequest(
@@ -574,7 +605,7 @@ public class ZuliaIndexManager {
 					continue;
 				}
 				if (remaining.remove(rd.getUniqueId())) {
-					sourceDocs.put(rd.getUniqueId(), ResultHelper.getDocumentFromResultDocument(rd));
+					sourceDocs.put(rd.getUniqueId(), new MoreLikeThisSourceDocument(ResultHelper.getDocumentFromResultDocument(rd), indexConfig));
 				}
 			}
 		}
@@ -678,7 +709,7 @@ public class ZuliaIndexManager {
 	}
 
 	private ZuliaQuery.Query rewriteMoreLikeThisQuery(ZuliaQuery.Query q, Map<String, ZuliaIndex> queriedIndexes, Map<String, ZuliaIndex> sourceIndexes,
-			Map<String, Document> sourceDocs) {
+			Map<String, MoreLikeThisSourceDocument> sourceDocs) {
 		ZuliaQuery.MoreLikeThisParams mltParams = q.getMoreLikeThisParams();
 		List<String> textFields = mltParams.getFieldList();
 		String vectorField = mltParams.getVectorField();
@@ -699,13 +730,13 @@ public class ZuliaIndexManager {
 		}
 
 		for (String docId : mltParams.getDocumentIdList()) {
-			Document bsonDoc = sourceDocs.get(docId);
-			if (bsonDoc == null) {
+			MoreLikeThisSourceDocument sourceDoc = sourceDocs.get(docId);
+			if (sourceDoc == null) {
 				throw new IllegalArgumentException(
 						"More-like-this source document <" + docId + "> not found in any of the source indexes " + sourceIndexes.keySet());
 			}
 			for (String field : textFields) {
-				Object value = DocumentHelper.getValueFromMongoDocument(bsonDoc, field);
+				Object value = sourceDoc.storedValue(field);
 				if (value instanceof List<?> list) {
 					for (Object item : list) {
 						if (item != null) {
@@ -718,7 +749,7 @@ public class ZuliaIndexManager {
 				}
 			}
 			if (hasVectorField) {
-				float[] vec = ZuliaUtil.getFloatArray(bsonDoc, vectorField, null);
+				float[] vec = sourceDoc.storedVector(vectorField);
 				if (vec != null) {
 					resolvedVectors.add(vec);
 					vectorSources.add("doc <" + docId + ">");

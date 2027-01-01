@@ -152,7 +152,7 @@ public class AssociatedController {
 	@Get("/{indexName}/all")
 	@ExecuteOn(TaskExecutors.VIRTUAL)
 	@Produces(MediaType.APPLICATION_JSON)
-	@Operation(summary = "List all associated documents", description = "Returns metadata for all associated documents in the index, optionally filtered by a query")
+	@Operation(summary = "List all associated documents", description = "Returns metadata for all associated documents in the index, optionally filtered by exact field values given as JSON, such as {\"filename\":\"readme.txt\"}")
 	public Flux<AssociatedMetadataDTO> getAllAssociatedForIndex(String indexName, @Nullable @QueryValue(ZuliaRESTConstants.QUERY) String query)
 			throws Exception {
 		Document queryDoc = (query != null) ? Document.parse(query) : new Document();

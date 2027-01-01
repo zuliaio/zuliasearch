@@ -39,7 +39,6 @@ public class NodeExtension implements BeforeAllCallback, AfterAllCallback, Befor
 		}
 		TestHelper.createNodes(nodeCount);
 		TestHelper.startNodes(false, configCustomizer);
-		Thread.sleep(2000);
 		zuliaWorkPool = TestHelper.createClient();
 	}
 
@@ -67,8 +66,6 @@ public class NodeExtension implements BeforeAllCallback, AfterAllCallback, Befor
 
 	public void restartNodes() throws Exception {
 		TestHelper.stopNodes();
-		Thread.sleep(2000);
-		TestHelper.startNodes(false, configCustomizer); // micronaut does not like starting again on the same port
-		Thread.sleep(2000);
+		TestHelper.startNodes(false, configCustomizer);
 	}
 }

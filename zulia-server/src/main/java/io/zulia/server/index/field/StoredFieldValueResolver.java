@@ -12,7 +12,9 @@ import io.zulia.util.ZuliaDateUtil;
 import io.zulia.util.ZuliaUtil;
 import io.zulia.util.document.DocumentHelper;
 import io.zulia.util.document.DocumentHelper.ListElements;
+import org.bson.BinaryVector;
 import org.bson.Document;
+import org.bson.Float32BinaryVector;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -163,25 +165,41 @@ public final class StoredFieldValueResolver {
 		};
 	}
 
+	/**
+	 * A vector is a list of numbers or a BSON float32 binary vector, which holds the same floats in a third of the bytes.
+	 */
 	private static float[] parseVector(Object element, FieldConfig fc) {
 		String storedFieldName = fc.getStoredFieldName();
-		if (!(element instanceof Collection<?> numbers)) {
+		float[] vector = switch (element) {
+			case Float32BinaryVector binary -> binary.getData();
+			case BinaryVector binary -> throw new IllegalArgumentException(
+					"Vector field <" + storedFieldName + "> takes a FLOAT32 binary vector and found <" + binary.getDataType() + ">");
+			case Collection<?> numbers -> toFloatArray(numbers, storedFieldName);
+			default -> throw new IllegalArgumentException(
+					"Expecting a list of numbers or a float32 binary vector for vector field <" + storedFieldName + "> and found <" + element.getClass()
+							.getSimpleName() + ">");
+		};
+		int dimensions = fc.getVectorDescription().getDimensions();
+		if (dimensions > 0 && vector.length != dimensions) {
 			throw new IllegalArgumentException(
-					"Expecting a list of numbers for vector field <" + storedFieldName + "> and found <" + element.getClass().getSimpleName() + ">");
+					"Vector field <" + storedFieldName + "> is configured for " + dimensions + " dimensions but the document has " + vector.length);
 		}
+		return vector;
+	}
+
+	private static float[] toFloatArray(Collection<?> numbers, String storedFieldName) {
 		float[] vector = new float[numbers.size()];
 		int i = 0;
 		for (Object number : numbers) {
+			if (number instanceof Collection<?> || number instanceof BinaryVector) {
+				throw new IllegalArgumentException("Vector field <" + storedFieldName + "> resolves to a list of vectors (" + numbers.size()
+						+ " found), and a vector field takes one vector for each document");
+			}
 			if (!(number instanceof Number n)) {
 				String found = number == null ? "null" : number.getClass().getSimpleName();
 				throw new IllegalArgumentException("Vector field <" + storedFieldName + "> element " + i + " is <" + found + "> instead of a number");
 			}
 			vector[i++] = n.floatValue();
-		}
-		int dimensions = fc.getVectorDescription().getDimensions();
-		if (dimensions > 0 && vector.length != dimensions) {
-			throw new IllegalArgumentException(
-					"Vector field <" + storedFieldName + "> is configured for " + dimensions + " dimensions but the document has " + vector.length);
 		}
 		return vector;
 	}

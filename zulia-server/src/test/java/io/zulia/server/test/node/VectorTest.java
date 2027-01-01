@@ -2,6 +2,7 @@ package io.zulia.server.test.node;
 
 import com.google.common.primitives.Floats;
 import io.zulia.DefaultAnalyzers;
+import io.zulia.client.command.FetchDocument;
 import io.zulia.client.command.Store;
 import io.zulia.client.command.builder.FilterQuery;
 import io.zulia.client.command.builder.Search;
@@ -12,13 +13,17 @@ import io.zulia.client.result.SearchResult;
 import io.zulia.doc.ResultDocBuilder;
 import io.zulia.fields.FieldConfigBuilder;
 import io.zulia.server.test.node.shared.NodeExtension;
+import org.bson.BinaryVector;
 import org.bson.Document;
+import org.bson.Float32BinaryVector;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.RegisterExtension;
+
+import java.util.List;
 
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 public class VectorTest {
@@ -71,7 +76,13 @@ public class VectorTest {
 		mongoDocument.put("id", uniqueId);
 		mongoDocument.put("title", title);
 		mongoDocument.put("description", description);
-		mongoDocument.put("v", vector != null ? Floats.asList(vector) : null);
+		// even ids store a BSON binary vector and odd ids a list of numbers, so one index holds both forms
+		if (vector != null) {
+			mongoDocument.put("v", id % 2 == 0 ? BinaryVector.floatVector(vector) : Floats.asList(vector));
+		}
+		else {
+			mongoDocument.put("v", null);
+		}
 
 		Store s = new Store(uniqueId, VECTOR_TEST);
 
@@ -124,6 +135,18 @@ public class VectorTest {
 	}
 
 	@Test
+	@Order(4)
+	public void fetchReturnsTheStoredForm() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
+
+		Object binary = zuliaWorkPool.fetch(new FetchDocument("4", VECTOR_TEST)).getDocument().get("v");
+		Assertions.assertInstanceOf(Float32BinaryVector.class, binary);
+		Assertions.assertArrayEquals(new float[] { 0.70710678f, 0.70710678f, 0, 0 }, ((Float32BinaryVector) binary).getData());
+
+		Assertions.assertInstanceOf(List.class, zuliaWorkPool.fetch(new FetchDocument("1", VECTOR_TEST)).getDocument().get("v"));
+	}
+
+	@Test
 	@Order(5)
 	public void restart() throws Exception {
 		nodeExtension.restartNodes();
@@ -133,6 +156,7 @@ public class VectorTest {
 	@Order(6)
 	public void confirm() throws Exception {
 		searchTest();
+		fetchReturnsTheStoredForm();
 	}
 
 }

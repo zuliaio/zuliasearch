@@ -2,10 +2,13 @@ package io.zulia.server.test.util;
 
 import io.zulia.message.ZuliaIndex.FieldConfig;
 import io.zulia.message.ZuliaIndex.FieldConfig.FieldType;
+import io.zulia.message.ZuliaIndex.FieldConfig.MalformedValueHandling;
 import io.zulia.message.ZuliaIndex.IndexAs;
 import io.zulia.server.index.field.StoredFieldHandler;
 import io.zulia.server.index.field.StoredFieldValueResolver;
+import io.zulia.message.ZuliaIndex.VectorDescription;
 import io.zulia.util.LatLon;
+import org.bson.BinaryVector;
 import org.bson.Document;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -170,6 +173,58 @@ public class StoredFieldValueResolverTest {
 		FieldConfig vector = FieldConfig.newBuilder().setStoredFieldName("v").setFieldType(FieldType.VECTOR)
 				.addIndexAs(IndexAs.newBuilder().setIndexFieldName("v")).build();
 		Assertions.assertEquals(1, StoredFieldValueResolver.resolve(new Document("v", List.of(0.1d, 0.2d, 0.3d)), vector, null).valueCount());
+	}
+
+	@Test
+	public void aBinaryVectorResolvesToTheSameFloatsAsAList() {
+		FieldConfig vector = field("v", FieldType.VECTOR);
+		float[] floats = { 0.25f, -0.5f, 0.75f };
+
+		List<Object> fromList = resolved(new Document("v", List.of(0.25f, -0.5f, 0.75f)), vector);
+		List<Object> fromBinary = resolved(new Document("v", BinaryVector.floatVector(floats)), vector);
+		Assertions.assertEquals(1, fromBinary.size());
+		Assertions.assertArrayEquals((float[]) fromList.getFirst(), (float[]) fromBinary.getFirst());
+
+		// the JSON form REST and the dump tools carry parses back to the same vector
+		Document parsed = Document.parse(new Document("v", BinaryVector.floatVector(floats)).toJson());
+		Assertions.assertArrayEquals(floats, (float[]) resolved(parsed, vector).getFirst());
+	}
+
+	@Test
+	public void aBinaryVectorIsCheckedLikeAList() {
+		FieldConfig threeDimensions = FieldConfig.newBuilder().setStoredFieldName("v").setFieldType(FieldType.VECTOR)
+				.setVectorDescription(VectorDescription.newBuilder().setDimensions(3)).addIndexAs(IndexAs.newBuilder().setIndexFieldName("v")).build();
+
+		IllegalArgumentException wrongLength = Assertions.assertThrows(IllegalArgumentException.class,
+				() -> StoredFieldValueResolver.resolve(new Document("v", BinaryVector.floatVector(new float[] { 1f, 0f })), threeDimensions, null));
+		Assertions.assertEquals("Vector field <v> is configured for 3 dimensions but the document has 2", wrongLength.getMessage());
+
+		IllegalArgumentException wrongType = Assertions.assertThrows(IllegalArgumentException.class,
+				() -> StoredFieldValueResolver.resolve(new Document("v", BinaryVector.int8Vector(new byte[] { 1, 0, 0 })), threeDimensions, null));
+		Assertions.assertEquals("Vector field <v> takes a FLOAT32 binary vector and found <INT8>", wrongType.getMessage());
+	}
+
+	@Test
+	public void severalVectorsUnderOnePathAreMalformed() {
+		FieldConfig.Builder chunkVector = FieldConfig.newBuilder().setStoredFieldName("chunks.embedding").setFieldType(FieldType.VECTOR)
+				.addIndexAs(IndexAs.newBuilder().setIndexFieldName("chunkVector"));
+		String expected = "Vector field <chunks.embedding> resolves to a list of vectors (2 found), and a vector field takes one vector for each document";
+
+		// a path through a list of sub-documents yields one vector for each of them
+		Document lists = new Document("chunks", List.of(new Document("embedding", List.of(1f, 0f)), new Document("embedding", List.of(0f, 1f))));
+		Document binaries = new Document("chunks", List.of(new Document("embedding", BinaryVector.floatVector(new float[] { 1f, 0f })),
+				new Document("embedding", BinaryVector.floatVector(new float[] { 0f, 1f }))));
+		for (Document document : List.of(lists, binaries)) {
+			IllegalArgumentException rejected = Assertions.assertThrows(IllegalArgumentException.class,
+					() -> StoredFieldValueResolver.resolve(document, chunkVector.build(), null));
+			Assertions.assertEquals(expected, rejected.getMessage());
+
+			StoredFieldHandler skipped = StoredFieldValueResolver.resolve(document, chunkVector.setMalformedValueHandling(MalformedValueHandling.SKIP).build(),
+					null);
+			Assertions.assertTrue(skipped.hasMalformedValues());
+			Assertions.assertEquals(List.of(), allValues(skipped));
+			chunkVector.clearMalformedValueHandling();
+		}
 	}
 
 	@Test

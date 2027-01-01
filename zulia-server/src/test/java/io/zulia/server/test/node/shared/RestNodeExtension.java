@@ -36,7 +36,6 @@ public class RestNodeExtension implements BeforeAllCallback, AfterAllCallback, B
 		}
 		TestHelper.createNodes(nodeCount);
 		TestHelper.startNodes(true);
-		Thread.sleep(2000);
 		zuliaWorkPool = TestHelper.createClient();
 		zuliaRestClient = TestHelper.createRESTClient();
 

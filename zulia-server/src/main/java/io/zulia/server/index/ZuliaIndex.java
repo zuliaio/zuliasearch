@@ -37,6 +37,7 @@ import io.zulia.server.connection.client.InternalClient;
 import io.zulia.server.exceptions.IndexDoesNotExistException;
 import io.zulia.server.exceptions.ShardDoesNotExistException;
 import io.zulia.server.field.FieldTypeUtil;
+import io.zulia.server.filestorage.AssociatedFilter;
 import io.zulia.server.filestorage.DocumentStorage;
 import io.zulia.server.index.replication.ReplicaDirectoryApplier;
 import io.zulia.server.index.replication.ReplicaFileInfo;
@@ -1453,7 +1454,7 @@ public class ZuliaIndex {
 	}
 
 	public Stream<AssociatedMetadataDTO> getAssociatedMetadataForQuery(Document query) {
-		return documentStorage.getAssociatedMetadataForQuery(query);
+		return documentStorage.getAssociatedMetadataForQuery(AssociatedFilter.exactValues(query));
 	}
 
 	private ResultDocument getSourceDocument(String uniqueId, FetchType resultFetchType, List<String> fieldsToReturn, List<String> fieldsToMask,

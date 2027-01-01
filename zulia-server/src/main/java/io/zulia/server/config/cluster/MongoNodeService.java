@@ -116,7 +116,7 @@ public class MongoNodeService implements NodeService {
 
 		Bson update = Updates.unset(HEARTBEAT);
 
-		getCollection().updateOne(query, update);
+		getCollectionWithTimeout().updateOne(query, update);
 
 	}
 

@@ -1,7 +1,7 @@
 package io.zulia.server.index.cache;
 
+import io.zulia.server.index.SnapshotDirectoryTaxonomyWriter;
 import org.apache.lucene.facet.taxonomy.FacetLabel;
-import org.apache.lucene.facet.taxonomy.directory.DirectoryTaxonomyWriter;
 import org.apache.lucene.index.IndexWriterConfig;
 import org.apache.lucene.store.ByteBuffersDirectory;
 import org.junit.jupiter.api.Assertions;
@@ -25,8 +25,9 @@ public class ZuliaTaxonomyWriterCacheOrdinalTest {
 
 	@Test
 	public void reAddedCategoryKeepsItsOrdinal() throws Exception {
-		try (ByteBuffersDirectory directory = new ByteBuffersDirectory(); DirectoryTaxonomyWriter writer = new DirectoryTaxonomyWriter(directory,
-				IndexWriterConfig.OpenMode.CREATE, new ZuliaTaxonomyWriterCache(CACHE_SIZE))) {
+		try (ByteBuffersDirectory directory = new ByteBuffersDirectory();
+				SnapshotDirectoryTaxonomyWriter writer = SnapshotDirectoryTaxonomyWriter.open("test:s0", directory, IndexWriterConfig.OpenMode.CREATE,
+						new ZuliaTaxonomyWriterCache(CACHE_SIZE))) {
 			List<FacetLabel> hot = new ArrayList<>();
 			for (int i = 0; i < HOT; i++) {
 				FacetLabel label = new FacetLabel("author", "hot" + i);

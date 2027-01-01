@@ -150,8 +150,8 @@ public class ShardWriteManager implements Closeable {
 		NRTCachingDirectory nrtCachingDirectory = new ZuliaNRTCachingDirectory(d, indexConfig::getNrtTaxoMaxMergeSizeMB, indexConfig::getNrtTaxoMaxCachedMB,
 				indexConfig::isNrtCachingDisabled);
 
-		SnapshotDirectoryTaxonomyWriter writer = new SnapshotDirectoryTaxonomyWriter(nrtCachingDirectory, IndexWriterConfig.OpenMode.CREATE_OR_APPEND,
-				new ZuliaTaxonomyWriterCache(maxFacetsCachedPerDimension));
+		SnapshotDirectoryTaxonomyWriter writer = SnapshotDirectoryTaxonomyWriter.open(indexName + ":s" + shardNumber, nrtCachingDirectory,
+				IndexWriterConfig.OpenMode.CREATE_OR_APPEND, new ZuliaTaxonomyWriterCache(maxFacetsCachedPerDimension));
 		LOG.info("Opened taxonomy for {}:s{} with {} ordinals", indexName, shardNumber, writer.getSize());
 		return writer;
 	}
