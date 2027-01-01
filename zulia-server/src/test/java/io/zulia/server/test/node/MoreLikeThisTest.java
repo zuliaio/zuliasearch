@@ -13,6 +13,7 @@ import io.zulia.client.result.SearchResult;
 import io.zulia.doc.ResultDocBuilder;
 import io.zulia.fields.FieldConfigBuilder;
 import io.zulia.server.test.node.shared.NodeExtension;
+import org.bson.BinaryVector;
 import org.bson.Document;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.MethodOrderer;
@@ -33,6 +34,9 @@ public class MoreLikeThisTest {
 
 	public static final String MLT_TEST = "mltTest";
 	public static final String MLT_TEST_SECONDARY = "mltTestSecondary";
+
+	// stored as BSON binary vectors, the rest as lists of numbers, so source documents are read in both forms
+	private static final Set<String> BINARY_VECTOR_IDS = Set.of("3", "6", "100");
 
 	// Documents designed to have known text overlap:
 	// doc1-doc4: Java-related (share terms "java", "programming", "object", etc.)
@@ -139,7 +143,12 @@ public class MoreLikeThisTest {
 		mongoDocument.put("title", title);
 		mongoDocument.put("content", content);
 		mongoDocument.put("category", category);
-		mongoDocument.put("embedding", embedding != null ? Floats.asList(embedding) : null);
+		if (embedding != null) {
+			mongoDocument.put("embedding", BINARY_VECTOR_IDS.contains(id) ? BinaryVector.floatVector(embedding) : Floats.asList(embedding));
+		}
+		else {
+			mongoDocument.put("embedding", null);
+		}
 
 		Store s = new Store(id, indexName);
 		ResultDocBuilder resultDocumentBuilder = ResultDocBuilder.newBuilder().setDocument(mongoDocument);

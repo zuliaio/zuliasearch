@@ -5,7 +5,9 @@ import io.zulia.message.ZuliaIndex.FieldConfig.FieldType;
 import io.zulia.message.ZuliaIndex.IndexAs;
 import io.zulia.server.index.field.StoredFieldHandler;
 import io.zulia.server.index.field.StoredFieldValueResolver;
+import io.zulia.message.ZuliaIndex.VectorDescription;
 import io.zulia.util.LatLon;
+import org.bson.BinaryVector;
 import org.bson.Document;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -170,6 +172,35 @@ public class StoredFieldValueResolverTest {
 		FieldConfig vector = FieldConfig.newBuilder().setStoredFieldName("v").setFieldType(FieldType.VECTOR)
 				.addIndexAs(IndexAs.newBuilder().setIndexFieldName("v")).build();
 		Assertions.assertEquals(1, StoredFieldValueResolver.resolve(new Document("v", List.of(0.1d, 0.2d, 0.3d)), vector, null).valueCount());
+	}
+
+	@Test
+	public void aBinaryVectorResolvesToTheSameFloatsAsAList() {
+		FieldConfig vector = field("v", FieldType.VECTOR);
+		float[] floats = { 0.25f, -0.5f, 0.75f };
+
+		List<Object> fromList = resolved(new Document("v", List.of(0.25f, -0.5f, 0.75f)), vector);
+		List<Object> fromBinary = resolved(new Document("v", BinaryVector.floatVector(floats)), vector);
+		Assertions.assertEquals(1, fromBinary.size());
+		Assertions.assertArrayEquals((float[]) fromList.getFirst(), (float[]) fromBinary.getFirst());
+
+		// the JSON form REST and the dump tools carry parses back to the same vector
+		Document parsed = Document.parse(new Document("v", BinaryVector.floatVector(floats)).toJson());
+		Assertions.assertArrayEquals(floats, (float[]) resolved(parsed, vector).getFirst());
+	}
+
+	@Test
+	public void aBinaryVectorIsCheckedLikeAList() {
+		FieldConfig threeDimensions = FieldConfig.newBuilder().setStoredFieldName("v").setFieldType(FieldType.VECTOR)
+				.setVectorDescription(VectorDescription.newBuilder().setDimensions(3)).addIndexAs(IndexAs.newBuilder().setIndexFieldName("v")).build();
+
+		IllegalArgumentException wrongLength = Assertions.assertThrows(IllegalArgumentException.class,
+				() -> StoredFieldValueResolver.resolve(new Document("v", BinaryVector.floatVector(new float[] { 1f, 0f })), threeDimensions, null));
+		Assertions.assertEquals("Vector field <v> is configured for 3 dimensions but the document has 2", wrongLength.getMessage());
+
+		IllegalArgumentException wrongType = Assertions.assertThrows(IllegalArgumentException.class,
+				() -> StoredFieldValueResolver.resolve(new Document("v", BinaryVector.int8Vector(new byte[] { 1, 0, 0 })), threeDimensions, null));
+		Assertions.assertEquals("Vector field <v> takes a FLOAT32 binary vector and found <INT8>", wrongType.getMessage());
 	}
 
 	@Test

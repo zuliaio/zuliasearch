@@ -38,6 +38,7 @@ import io.zulia.message.ZuliaIndex.FieldConfig.FieldType;
 import io.zulia.message.ZuliaIndex.IndexSettings;
 import io.zulia.message.ZuliaQuery;
 import io.zulia.util.ResultHelper;
+import org.bson.BinaryVector;
 import org.bson.Document;
 
 import java.io.File;
@@ -543,6 +544,9 @@ public class WikiExamples {
 		search.addQuery(new VectorTopNQuery(new float[] { 1.0f, 0.0f, 0.0f, 0.0f }, 3, "v"));
 
 		SearchResult searchResult = zuliaWorkPool.search(search);
+
+		// org.bson.BinaryVector
+		mongoDocument.put("v", BinaryVector.floatVector(vector));
 
 	}
 

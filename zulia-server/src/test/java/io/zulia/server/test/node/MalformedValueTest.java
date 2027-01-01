@@ -195,7 +195,8 @@ public class MalformedValueTest {
 		Assertions.assertTrue(badVectorElement.getMessage().contains("Vector field <strictEmbedding> element 1 is <String> instead of a number"),
 				badVectorElement.getMessage());
 		Exception badVectorType = Assertions.assertThrows(Exception.class, () -> store("strict7", new Document("strictEmbedding", "abc")));
-		Assertions.assertTrue(badVectorType.getMessage().contains("Expecting a list of numbers for vector field <strictEmbedding> and found <String>"),
+		Assertions.assertTrue(badVectorType.getMessage()
+						.contains("Expecting a list of numbers or a float32 binary vector for vector field <strictEmbedding> and found <String>"),
 				badVectorType.getMessage());
 		Exception badDimension = Assertions.assertThrows(Exception.class, () -> store("strict8", new Document("strictEmbedding", List.of(0.1, 0.2))));
 		Assertions.assertTrue(badDimension.getMessage().contains("Vector field <strictEmbedding> is configured for 3 dimensions but the document has 2"),
