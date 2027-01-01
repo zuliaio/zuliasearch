@@ -191,6 +191,10 @@ public final class StoredFieldValueResolver {
 		float[] vector = new float[numbers.size()];
 		int i = 0;
 		for (Object number : numbers) {
+			if (number instanceof Collection<?> || number instanceof BinaryVector) {
+				throw new IllegalArgumentException("Vector field <" + storedFieldName + "> resolves to a list of vectors (" + numbers.size()
+						+ " found), and a vector field takes one vector for each document");
+			}
 			if (!(number instanceof Number n)) {
 				String found = number == null ? "null" : number.getClass().getSimpleName();
 				throw new IllegalArgumentException("Vector field <" + storedFieldName + "> element " + i + " is <" + found + "> instead of a number");

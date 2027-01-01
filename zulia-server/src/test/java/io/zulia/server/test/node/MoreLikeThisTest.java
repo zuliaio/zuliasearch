@@ -12,6 +12,8 @@ import io.zulia.client.result.CompleteResult;
 import io.zulia.client.result.SearchResult;
 import io.zulia.doc.ResultDocBuilder;
 import io.zulia.fields.FieldConfigBuilder;
+import io.zulia.message.ZuliaIndex.FieldConfig.MalformedValueHandling;
+import io.zulia.message.ZuliaIndex.VectorIndexingConfig.Encoding;
 import io.zulia.server.test.node.shared.NodeExtension;
 import org.bson.BinaryVector;
 import org.bson.Document;
@@ -942,6 +944,55 @@ public class MoreLikeThisTest {
 		Exception ex = Assertions.assertThrows(Exception.class, () -> zuliaWorkPool.search(search));
 		Assertions.assertTrue(ex.getMessage() != null && ex.getMessage().contains("maxDocFreqPct"),
 				"Error should reference maxDocFreqPct, got: " + ex.getMessage());
+	}
+
+	@Test
+	@Order(40)
+	public void sourceDocsAreReadThroughStoredFieldNames() throws Exception {
+		ZuliaWorkPool zuliaWorkPool = nodeExtension.getClient();
+
+		// the index field names differ from the stored ones, and both stored fields sit inside a sub-document
+		String storedNamesIndex = "mltTestStoredNames";
+		ClientIndexConfig indexConfig = new ClientIndexConfig();
+		indexConfig.addDefaultSearchField("bodyText");
+		indexConfig.addFieldConfig(FieldConfigBuilder.createString("id").indexAs(DefaultAnalyzers.LC_KEYWORD).sort());
+		indexConfig.addFieldConfig(FieldConfigBuilder.createString("body.text").indexAs(DefaultAnalyzers.STANDARD, "bodyText"));
+		indexConfig.addFieldConfig(
+				FieldConfigBuilder.createUnitVector("meta.embedding").indexAs("docVector", Encoding.FLOAT32).onMalformed(MalformedValueHandling.SKIP));
+		indexConfig.setIndexName(storedNamesIndex);
+		indexConfig.setNumberOfShards(1);
+		zuliaWorkPool.createIndex(indexConfig);
+
+		storeNested(storedNamesIndex, "a", "java programming language object oriented design patterns",
+				new Document("embedding", Floats.asList(0.9f, 0.1f, 0.0f, 0.0f)));
+		storeNested(storedNamesIndex, "b", "java development object oriented design programming",
+				new Document("embedding", BinaryVector.floatVector(new float[] { 0.85f, 0.15f, 0.0f, 0.0f })));
+		storeNested(storedNamesIndex, "c", "python scripting language dynamic typing", new Document("embedding", Floats.asList(0.1f, 0.9f, 0.0f, 0.0f)));
+		// two vectors under one path, which the vector field skips, so this document has no indexed vector
+		storeNested(storedNamesIndex, "many", "java virtual machine bytecode",
+				List.of(new Document("embedding", Floats.asList(0.9f, 0.1f, 0.0f, 0.0f)), new Document("embedding", Floats.asList(0.8f, 0.2f, 0.0f, 0.0f))));
+
+		Search vectorSearch = new Search(storedNamesIndex).setRealtime(true).setAmount(10);
+		vectorSearch.addQuery(new MoreLikeThisQuery().addDocumentId("a").setVectorField("docVector").setVectorTopN(2));
+		List<String> vectorIds = zuliaWorkPool.search(vectorSearch).getUniqueIds();
+		Assertions.assertEquals("b", vectorIds.getFirst(), "Expected the nearest vector first, got: " + vectorIds);
+		Assertions.assertFalse(vectorIds.contains("a") || vectorIds.contains("many"), "Expected neither the source nor the skipped vector, got: " + vectorIds);
+
+		Search lexicalSearch = new Search(storedNamesIndex).setRealtime(true).setAmount(10);
+		// four documents, so the default cap of a quarter of them would drop every term the source shares with another
+		lexicalSearch.addQuery(MoreLikeThisQuery.forDocuments(List.of("bodyText"), "a").setMinDocFreq(1).setMinTermFreq(1).setMaxDocFreqPct(100));
+		List<String> lexicalIds = zuliaWorkPool.search(lexicalSearch).getUniqueIds();
+		Assertions.assertTrue(lexicalIds.contains("b") && !lexicalIds.contains("a"), "Expected b and not the source a, got: " + lexicalIds);
+
+		Search noVectorSearch = new Search(storedNamesIndex).setRealtime(true).setAmount(10);
+		noVectorSearch.addQuery(new MoreLikeThisQuery().addDocumentId("many").setVectorField("docVector").setVectorTopN(2));
+		Exception noVector = Assertions.assertThrows(Exception.class, () -> zuliaWorkPool.search(noVectorSearch));
+		Assertions.assertTrue(noVector.getMessage().contains("contained no vectors in field <docVector>"), "got: " + noVector.getMessage());
+	}
+
+	private void storeNested(String indexName, String id, String text, Object meta) throws Exception {
+		Document mongoDocument = new Document("id", id).append("body", new Document("text", text)).append("meta", meta);
+		nodeExtension.getClient().store(new Store(id, indexName).setResultDocument(ResultDocBuilder.newBuilder().setDocument(mongoDocument)));
 	}
 
 	@Test
